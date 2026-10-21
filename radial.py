@@ -63,8 +63,10 @@ class RadialMenu:
         make_tool_window(self.win)
 
     # ------------------------------------------------------------ açma / kapama
-    def open(self, items, char_x, char_y, clear):
-        """items: [(halka, simge, yazı, komut, aktif_mi)]; clear: karakterin yarıçapı (px)."""
+    def open(self, items, char_x, char_y, clear, animate=True):
+        """items: [(halka, simge, yazı, komut, aktif_mi[, açık_kalsın])]; clear: karakterin
+        yarıçapı (px). açık_kalsın=True olan daireye tıklanınca menü kapanmaz (komut menüyü
+        animate=False ile yeniler)."""
         d = self.dpi
         left, top, right, _ = work_area(char_x, char_y, self.root)
         rings = {0: [it for it in items if it[0] == 0], 1: [it for it in items if it[0] == 1]}
@@ -87,13 +89,13 @@ class RadialMenu:
         for ring, its in rings.items():
             a0, a1 = spans[ring]
             R, r = (R1, r1) if ring == 0 else (R2, r2)
-            for i, (_, icon, label, command, active) in enumerate(its):
+            for i, (_, icon, label, command, active, *keep) in enumerate(its):
                 deg = 90 if len(its) == 1 else a0 + (a1 - a0) * i / (len(its) - 1)
                 ang = math.radians(deg)
                 self.items.append({
                     "pos": (self.center[0] + R * math.cos(ang), self.center[1] - R * math.sin(ang)),
                     "r": r, "icon": icon, "label": label, "command": command, "active": active,
-                    "color": COLORS[len(self.items) % len(COLORS)],
+                    "keep": bool(keep and keep[0]), "color": COLORS[len(self.items) % len(COLORS)],
                 })
         self.hover = -1
         self.cv.config(width=size, height=size)
@@ -103,7 +105,13 @@ class RadialMenu:
         self.win.focus_force()
         self.visible = True
         self.opened_at = time.monotonic()
-        self._run("open")
+        if animate:
+            self._run("open")
+        else:                                            # yerinde yenile (ayar değişince)
+            if self.job:
+                self.root.after_cancel(self.job)
+            self.job = self.anim = None
+            self.draw()
         self._reset_idle()
         # o an basılı olan tuş (ör. "Kıyafet"e basan tıklama) yeni halkada "dışarı tıklama" sayılmasın
         self.was_down = _mouse_down()
@@ -256,6 +264,7 @@ class RadialMenu:
     def on_click(self, e):
         i = self._hit(e)
         if i >= 0 and not (self.anim and self.anim[0] == "close"):
-            command = self.items[i]["command"]
-            self.close()
-            command()
+            item = self.items[i]
+            if not item["keep"]:
+                self.close()
+            item["command"]()

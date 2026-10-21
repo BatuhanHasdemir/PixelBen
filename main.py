@@ -198,6 +198,9 @@ class Pet:
         self.cache.clear()
         self.cache_max = min(150, max(40, CACHE_BYTES // (self.w * self.h * 4)))
         if save:
+            left, _, right, _ = self.area()          # büyüyünce ekrandan taşmasın
+            s = self.scale
+            self.x = min(max(self.x, left - MARGIN_L * s), right - self.w + MARGIN_R * s)
             self.y = self.ground_y()
             self.save_settings()
 
@@ -549,12 +552,12 @@ class Pet:
                 self.set_state("walk")
 
     # ------------------------------------------------------------ menü
-    def open_menu(self, items):
+    def open_menu(self, items, animate=True):
         self.bubble.hide()
         sit = 3 if self.state in ("tv", "sleep") else 0
         cx = self.x + (OX + 16) * self.scale
         cy = self.y + (OY + 20 + sit) * self.scale
-        self.menu.open(items, cx, cy, 21 * self.scale)
+        self.menu.open(items, cx, cy, 21 * self.scale, animate)
         self.sounds.play("pop")
 
     def show_menu(self, e=None):
@@ -574,14 +577,22 @@ class Pet:
             (0, "★", "Kaslar", self.flex, False),
             (0, "✊", "Döv", self.toggle_beat, beat),
             (0, "♡", "Öpücük", self.kiss, False),
-            (1, "⇆", "Gezin", self.toggle_wander, self.wander),
-            (1, "➜", "Peşimden", self.toggle_follow, self.follow),
             (1, "✿", "Kıyafet", self.show_outfit_menu, False),
-            (1, "↕", SIZE_NAMES[self.size_name], self.cycle_size, False),
-            (1, "♫", "Ses", self.toggle_sound, self.sounds.enabled),
+            (1, "⚙", "Ayarlar", self.show_settings_menu, False),
             (1, "⚽", "Spora git", self.go_gym, False),
-            (1, "✕", "Kapat", self.quit, False),
         ])
+
+    def show_settings_menu(self, animate=True):
+        """Ayarlar halkası: değiştirince menü kapanmaz, yeni durumu gösterir."""
+        def act(fn):
+            return lambda: (fn(), self.show_settings_menu(animate=False))
+        self.open_menu([
+            (0, "➜", "Peşimden", act(self.toggle_follow), self.follow, True),
+            (0, "⇆", "Gezin", act(self.toggle_wander), self.wander, True),
+            (0, "↕", SIZE_NAMES[self.size_name], act(self.cycle_size), False, True),
+            (0, "♫", "Ses", act(self.toggle_sound), self.sounds.enabled, True),
+            (1, "↩", "Geri", self.show_menu, False),
+        ], animate)
 
     def show_outfit_menu(self):
         items = [(0, OUTFIT_ICONS[k], v["ad"], (lambda k=k: self.set_outfit(k)), k == self.outfit)
@@ -598,11 +609,6 @@ class Pet:
     def cycle_size(self):
         order = list(SIZES)
         self.set_size(order[(order.index(self.size_name) + 1) % len(order)])
-
-    def quit(self):
-        self.mode = None
-        self.speak(self.words()[0])
-        self.root.after(1500, self.root.destroy)
 
 
 def main():
