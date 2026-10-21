@@ -105,8 +105,10 @@ class RadialMenu:
         self.opened_at = time.monotonic()
         self._run("open")
         self._reset_idle()
+        # o an basılı olan tuş (ör. "Kıyafet"e basan tıklama) yeni halkada "dışarı tıklama" sayılmasın
+        self.was_down = _mouse_down()
         if not getattr(self, "watching", False):
-            self.watching, self.was_down = True, _mouse_down()
+            self.watching = True
             self._watch_clicks()
 
     def _watch_clicks(self):
@@ -115,7 +117,7 @@ class RadialMenu:
             self.watching = False
             return
         down = _mouse_down()
-        if down and not self.was_down:
+        if down and not self.was_down and time.monotonic() - self.opened_at > 0.3:
             px, py = self.root.winfo_pointerxy()
             wx, wy = self.win.winfo_rootx(), self.win.winfo_rooty()
             on_item = any((px - wx - it["pos"][0]) ** 2 + (py - wy - it["pos"][1]) ** 2
