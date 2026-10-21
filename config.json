@@ -1,0 +1,40 @@
+{
+  "gorunus": {
+    "sac_stili": "kisa",
+    "sakal": false,
+    "kirli_sakal": true,
+    "gozluk": false,
+    "gomlekte_kalp": true
+  },
+  "renkler": {
+    "sac": "#3b2619",
+    "ten": "#f2c29b",
+    "goz": "#2b1a10",
+    "gomlek": "#e05a7a",
+    "pantolon": "#3a4466",
+    "ayakkabi": "#f4f4f4",
+    "koltuk": "#7b5ea7"
+  },
+  "mesajlar": [
+    "Seni seviyorum!",
+    "MUNNUK",
+    "YİYCM",
+    "Sen çok güzelsin",
+    "Arı Prensesim",
+    "Aşk Kelebeğim"
+  ],
+  "dans_yazilari": ["pırtık pırtık pırtık caaan", "Arı vız vız vız"],
+  "soz_pozlari": {
+    "Seni seviyorum!": "kalp",
+    "MUNNUK": "yanak",
+    "YİYCM": "yiyecem",
+    "Sen çok güzelsin": "goz_kirp",
+    "Arı Prensesim": "reverans",
+    "Aşk Kelebeğim": "kanat"
+  },
+  "arili_sozler": ["Arı Prensesim", "Arı vız vız vız"],
+  "kelebekli_sozler": ["Aşk Kelebeğim"],
+  "sarilma_sozu": "VİİİİİİK",
+  "spor_sozu": "10 dk sonra gelicem",
+  "otomatik_mesaj_dakika": 20
+}
