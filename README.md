@@ -46,9 +46,8 @@ Kendi bilgisayarında denerken `PixelBen.exe --deneme` ile aç. Bu şekilde aç�
   - Gezin (aç/kapa): kendi kendine biraz dolaşır
   - Boyut: Küçük → Orta → Büyük
   - Ses (aç/kapa): kısa, kısık 8-bit sesler. Konuşma bip'leri, arı vızıltısı, VİİİİİİK, yumruk, tişört yırtılması, kapı gıcırtısı, dans melodisi gibi.
+  - Kapat: "Seni seviyorum!" deyip kapanır. Masaüstündeki kısayolla tekrar açılır.
 - Spora git: arkasında bir kapı açılır, "10 dk sonra gelicem" der ve kapıdan girip kaybolur. 10 dakika sonra aynı kapıdan geri çıkar. Kısayola çift tıklanırsa hemen döner.
-
-Menüde "Kapat" yok; karakter hep ekranda kalır. Tamamen kapatmak gerekirse: **Görev Yöneticisi → PixelBen → Görevi sonlandır**.
 
 **Dans**'a basınca rastgele iki seçenekten biri gelir: "pırtık pırtık pırtık caaan" ya da etrafında arılar uçuşurken "Arı vız vız vız". "Arı Prensesim" dediğinde de arılar çıkar.
 

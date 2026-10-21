@@ -591,6 +591,7 @@ class Pet:
             (0, "⇆", "Gezin", act(self.toggle_wander), self.wander, True),
             (0, "↕", SIZE_NAMES[self.size_name], act(self.cycle_size), False, True),
             (0, "♫", "Ses", act(self.toggle_sound), self.sounds.enabled, True),
+            (0, "✕", "Kapat", self.quit, False),
             (1, "↩", "Geri", self.show_menu, False),
         ], animate)
 
@@ -609,6 +610,12 @@ class Pet:
     def cycle_size(self):
         order = list(SIZES)
         self.set_size(order[(order.index(self.size_name) + 1) % len(order)])
+
+    def quit(self):
+        """'Seni seviyorum!' deyip kapanır."""
+        self.mode = None
+        self.speak(self.words()[0])
+        self.root.after(1500, self.root.destroy)
 
 
 def main():
