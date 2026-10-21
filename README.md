@@ -6,11 +6,12 @@
 
 1. `dist` klasöründeki **PixelBen.exe** dosyasını (istersen yanındaki `config.json` ile birlikte) sevgilinin bilgisayarında kalıcı bir klasöre koy, örneğin `Belgeler\PixelBen`.
 2. Çift tıkla. Karakter ekranın sağ altında, görev çubuğunun üstünde belirir.
-3. İlk açılışta kendini Windows açılışına ekler, böylece bilgisayar her açıldığında karakter de gelir. Kapatmak istersen: **Görev Yöneticisi → Başlangıç uygulamaları → PixelBen → Devre dışı bırak**.
+3. İlk açılışta masaüstüne simgeli bir **PixelBen** kısayolu koyar ve kendini Windows açılışına ekler; böylece bilgisayar her açıldığında karakter de gelir. Exe sonradan başka klasöre taşınsa bile bir kez açıldığında başlangıç kaydı yeni yere güncellenir. Kapatmak istersen: **Görev Yöneticisi → Başlangıç uygulamaları → PixelBen → Devre dışı bırak**.
+4. Kısayola (ya da exe'ye) tekrar çift tıklamak ikinci bir karakter açmaz: karakter spordaysa hemen geri döner, ekrandaysa öne gelip bir söz söyler.
 
 > Windows SmartScreen "tanınmayan uygulama" uyarısı verirse **Ek bilgi → Yine de çalıştır** seçilmeli.
 
-Kendi bilgisayarında denerken `PixelBen.exe --deneme` ile aç. Bu şekilde açılınca Windows açılışına eklenmez.
+Kendi bilgisayarında denerken `PixelBen.exe --deneme` ile aç. Bu şekilde açılınca Windows açılışına eklenmez ve masaüstüne kısayol koymaz.
 
 ## Etkileşim
 
@@ -36,16 +37,20 @@ Kendi bilgisayarında denerken `PixelBen.exe --deneme` ile aç. Bu şekilde aç�
 - Dans: "pırtık pırtık pırtık caaan" yazısı balonda kayar
 - Kaslar: tişörtünü yırtıp kaslarını gösterir
 - Döv: bu mod açıkken karakterin sağına tıklarsan sağdan, soluna tıklarsan soldan yumruk yer
+- Öpücük: öpücük atar, bir kalp ağzından fare imlecine uçup minik kalplere dağılır
 
 **Menü (dış halka):**
 - Gezin (aç/kapa)
+- Peşimden: açıkken fare imlecinin altına doğru yürür, uzaksa koşar
+- Kıyafet: menünün yerine kıyafet halkası açılır. Seçenekler: Günlük (pembe kalpli tişört), Siyah (sade siyah tişört ve pantolon), Takım (takım elbise ve kravat), Pijama (uyku şapkasıyla), Forma (Beşiktaş forması, elinde siyah-beyaz bayrak), Kışlık (kazak, atkı, bere). "Geri" ana menüye döner. Uyurken kendiliğinden pijama giyer.
 - Boyut (Küçük → Orta → Büyük)
-- Spora git: arkasında bir kapı açılır, "10 dk sonra gelicem" der ve kapıdan girip kaybolur. 10 dakika sonra aynı kapıdan geri çıkar.
+- Ses (aç/kapa): kısa, kısık 8-bit sesler. Konuşma bip'leri, arı vızıltısı, VİİİİİİK, yumruk, tişört yırtılması, kapı gıcırtısı, dans melodisi gibi.
+- Spora git: arkasında bir kapı açılır, "10 dk sonra gelicem" der ve kapıdan girip kaybolur. 10 dakika sonra aynı kapıdan geri çıkar. Kısayola çift tıklanırsa hemen döner.
 - Kapat
 
 **Dans**'a basınca rastgele iki seçenekten biri gelir: "pırtık pırtık pırtık caaan" ya da etrafında arılar uçuşurken "Arı vız vız vız". "Arı Prensesim" dediğinde de arılar çıkar.
 
-Açık olan ayarlar beyaz halkayla gösterilir. Menü, boş bir yere tıklayınca, Esc'ye basınca ya da sağ tıklayınca kapanır.
+Açık olan ayarlar beyaz halkayla gösterilir. Menü boş bir yere tıklayınca, Esc'ye basınca, sağ tıklayınca ya da karakter tutulup taşınınca kapanır. Kıyafet, boyut, gezinme, takip ve ses ayarları hatırlanır.
 
 ## Kişiselleştirme (`config.json`)
 
@@ -69,8 +74,10 @@ Açık olan ayarlar beyaz halkayla gösterilir. Menü, boş bir yere tıklayınc
 ## Dosyalar
 
 - `main.py`: pencere, fare, fizik, modlar
-- `radial.py`: renkli yuvarlak menü
-- `sprites.py`: karakterin piksel çizimi (kaslı hâli dahil)
-- `scenes.py`: koltuk, mısır, eldiven, kalp/zzz/nota efektleri ve pozların sırası
+- `radial.py`: renkli yuvarlak menü (ve kıyafet alt menüsü)
+- `sprites.py`: karakterin piksel çizimi, kıyafetler ve şapkalar (kaslı hâli dahil)
+- `scenes.py`: koltuk, mısır, eldiven, bayrak, kapı, kalp/zzz/nota/arı/kelebek efektleri ve pozların sırası
 - `bubble.py`: konuşma balonu ve kayan yazı
-- `winutil.py`: DPI, çoklu monitör, en üstte kalma, açılışta başlatma
+- `effects.py`: imlece uçan öpücük kalbi
+- `sounds.py`: koddan üretilen 8-bit ses efektleri
+- `winutil.py`: DPI, çoklu monitör, en üstte kalma, açılışta başlatma, masaüstü kısayolu, ikinci açılış sinyali

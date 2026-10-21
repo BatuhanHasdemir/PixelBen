@@ -1,6 +1,7 @@
 """Windows yardımcıları: DPI, ekran çalışma alanı, en üstte tutma, açılışta başlatma."""
 import ctypes
 import os
+import subprocess
 import sys
 from ctypes import wintypes
 
@@ -39,6 +40,36 @@ def already_running():
     k32.CreateMutexW.restype = wintypes.HANDLE
     already_running.handle = k32.CreateMutexW(None, False, APP_NAME + "_tek_ornek")
     return ctypes.get_last_error() == 183  # ERROR_ALREADY_EXISTS
+
+
+class ShowSignal:
+    """İkinci kez açılınca ilk kopyaya 'görün' demek için isimli Windows olayı."""
+    NAME = APP_NAME + "_goster"
+
+    def __init__(self):
+        self.h = None
+        if not IS_WIN:
+            return
+        self.k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        self.k32.CreateEventW.restype = wintypes.HANDLE
+        self.k32.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+        self.h = self.k32.CreateEventW(None, False, False, self.NAME)   # kendiliğinden sıfırlanır
+
+    def triggered(self):
+        return bool(self.h) and self.k32.WaitForSingleObject(self.h, 0) == 0
+
+    @classmethod
+    def send(cls):
+        if not IS_WIN:
+            return
+        k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        k32.OpenEventW.restype = wintypes.HANDLE
+        k32.SetEvent.argtypes = [wintypes.HANDLE]
+        k32.CloseHandle.argtypes = [wintypes.HANDLE]
+        h = k32.OpenEventW(0x0002, False, cls.NAME)               # EVENT_MODIFY_STATE
+        if h:
+            k32.SetEvent(h)
+            k32.CloseHandle(h)
 
 
 def work_area(x, y, root):
@@ -81,6 +112,24 @@ def force_topmost(win):
         ctypes.windll.user32.SetWindowPos(hwnd, -1, 0, 0, 0, 0, 0x2 | 0x1 | 0x10)
     except Exception:
         win.attributes("-topmost", True)
+
+
+def desktop_dir():
+    """Kullanıcının masaüstü klasörü (OneDrive'a taşınmışsa onu da bulur)."""
+    buf = ctypes.create_unicode_buffer(260)
+    ctypes.windll.shell32.SHGetFolderPathW(None, 0x10, None, 0, buf)   # CSIDL_DESKTOPDIRECTORY
+    return buf.value
+
+
+def create_shortcut(lnk_path, target, args="", icon=None):
+    """Simgeli .lnk kısayolu oluşturur (yollar ortam değişkeniyle geçer, Türkçe harf sorun olmaz)."""
+    script = ("$s=(New-Object -ComObject WScript.Shell).CreateShortcut($env:PB_LNK);"
+              "$s.TargetPath=$env:PB_TARGET;$s.Arguments=$env:PB_ARGS;"
+              "$s.WorkingDirectory=$env:PB_DIR;$s.IconLocation=$env:PB_ICON;$s.Save()")
+    env = {**os.environ, "PB_LNK": lnk_path, "PB_TARGET": target, "PB_ARGS": args,
+           "PB_DIR": os.path.dirname(target), "PB_ICON": (icon or target) + ",0"}
+    subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", script],
+                   env=env, creationflags=0x08000000, timeout=30, check=True)   # pencere açmadan
 
 
 def _startup_command(script):

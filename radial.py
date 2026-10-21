@@ -3,7 +3,9 @@
 İç halkada eylemler, dış halkada ayarlar vardır. Daireler karakterin
 içinden sarmal çizerek fırlar, etrafa renkli ışıltılar saçılır.
 """
+import ctypes
 import math
+import time
 import tkinter as tk
 import tkinter.font as tkfont
 
@@ -20,6 +22,15 @@ OPEN_FRAMES, CLOSE_FRAMES, STAGGER, SPARKLE_FRAMES = 16, 9, 1.5, 24
 def _ease_out_back(x):
     c1 = 1.70158
     return 1 + (c1 + 1) * (x - 1) ** 3 + c1 * (x - 1) ** 2
+
+
+def _mouse_down():
+    """Sol ya da sağ fare tuşu şu an basılı mı (hangi pencerede olursa olsun)."""
+    try:
+        state = ctypes.windll.user32.GetAsyncKeyState
+        return bool(state(0x01) & 0x8000 or state(0x02) & 0x8000)
+    except Exception:
+        return False
 
 
 def _text_color(hex_color):
@@ -77,7 +88,8 @@ class RadialMenu:
             a0, a1 = spans[ring]
             R, r = (R1, r1) if ring == 0 else (R2, r2)
             for i, (_, icon, label, command, active) in enumerate(its):
-                ang = math.radians(a0 + (a1 - a0) * i / max(1, len(its) - 1))
+                deg = 90 if len(its) == 1 else a0 + (a1 - a0) * i / (len(its) - 1)
+                ang = math.radians(deg)
                 self.items.append({
                     "pos": (self.center[0] + R * math.cos(ang), self.center[1] - R * math.sin(ang)),
                     "r": r, "icon": icon, "label": label, "command": command, "active": active,
@@ -90,8 +102,31 @@ class RadialMenu:
         force_topmost(self.win)
         self.win.focus_force()
         self.visible = True
+        self.opened_at = time.monotonic()
         self._run("open")
         self._reset_idle()
+        if not getattr(self, "watching", False):
+            self.watching, self.was_down = True, _mouse_down()
+            self._watch_clicks()
+
+    def _watch_clicks(self):
+        """Menü dışında bir yere tıklanınca kapat (odak gelmese bile çalışır)."""
+        if not self.visible or (self.anim and self.anim[0] == "close"):
+            self.watching = False
+            return
+        down = _mouse_down()
+        if down and not self.was_down:
+            px, py = self.root.winfo_pointerxy()
+            wx, wy = self.win.winfo_rootx(), self.win.winfo_rooty()
+            on_item = any((px - wx - it["pos"][0]) ** 2 + (py - wy - it["pos"][1]) ** 2
+                          <= it["r"] ** 2 for it in self.items)
+            r = self.root
+            on_pet = (r.winfo_rootx() <= px < r.winfo_rootx() + r.winfo_width()
+                      and r.winfo_rooty() <= py < r.winfo_rooty() + r.winfo_height())
+            if not on_item and not on_pet:
+                self.close()
+        self.was_down = down
+        self.root.after(50, self._watch_clicks)
 
     def _fit_ring(self, n, r, R, lo, hi, cx, left, right):
         """Dairelerin ekrana sığacağı açı aralığını ve gereken yarıçapı bulur (derece)."""
@@ -117,6 +152,8 @@ class RadialMenu:
         self._run("close")
 
     def _check_focus(self):
+        if time.monotonic() - getattr(self, "opened_at", 0) < 0.8:
+            return                                       # açılıştaki odak kaymalarını yok say
         focus = self.root.focus_get()
         if self.visible and (focus is None or not str(focus).startswith(str(self.win))):
             self.close()
@@ -131,10 +168,14 @@ class RadialMenu:
         if self.job:
             self.root.after_cancel(self.job)
         self.anim = (mode, 0)
+        self.anim_start = time.monotonic()
         self._step()
 
     def _step(self):
-        mode, f = self.anim
+        # kare numarası geçen süreden hesaplanır: zamanlayıcı yavaş olsa da animasyon süresi sabit
+        mode = self.anim[0]
+        f = int((time.monotonic() - self.anim_start) * 1000 / FRAME_MS)
+        self.anim = (mode, f)
         self.draw()
         total = (OPEN_FRAMES + STAGGER * len(self.items) + 2) if mode == "open" else CLOSE_FRAMES
         total = max(total, SPARKLE_FRAMES) if mode == "open" else total
@@ -147,7 +188,6 @@ class RadialMenu:
             else:
                 self.draw()
             return
-        self.anim = (mode, f + 1)
         self.job = self.root.after(FRAME_MS, self._step)
 
     def _progress(self, i):

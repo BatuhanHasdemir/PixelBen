@@ -1,26 +1,36 @@
 """PixelBen: ekranın köşesinde yaşayan piksel sen.
 
-Sol tık: el sallar ve bir şey söyler (döv modunda tıklanan taraftan yumruk yer).
+Sol tık: bir söz söyler ve o söze özel poz verir (döv modunda tıklanan taraftan yumruk yer).
 Çift tık: sarılır.   Sol tıkla sürükle: taşı / fırlat (ekran kenarlarından seker).
 Sağ tık: karakterin etrafında renkli, yuvarlak menü.
 """
 import json
 import os
 import random
+import subprocess
 import sys
+import threading
 import time
 import tkinter as tk
+from collections import OrderedDict
 
 from bubble import KEY, Bubble
+from effects import FlyingHeart
 from radial import RadialMenu
-from scenes import GYM_FRAMES, PHRASE_POSES, bee_fx, butterfly_fx, pose_for, render
-from sprites import FOOT_ROW, H, OX, OY, W, palette
-from winutil import (APP_NAME, already_running, enable_dpi_awareness, force_topmost,
-                     make_tool_window, set_startup, work_area)
+from scenes import (GYM_FRAMES, KISS_LAUNCH, PHRASE_POSES, bee_fx, butterfly_fx, pose_for,
+                    render)
+from sounds import Sounds
+from sprites import FOOT_ROW, H, OUTFITS, OX, OY, W, palette
+from winutil import (APP_NAME, ShowSignal, already_running, create_shortcut, desktop_dir,
+                     enable_dpi_awareness, force_topmost, make_tool_window, set_startup,
+                     work_area)
 
 TICK = 60  # ms
 SIZES = {"kucuk": 2, "orta": 3, "buyuk": 4}
 SIZE_NAMES = {"kucuk": "Küçük", "orta": "Orta", "buyuk": "Büyük"}
+OUTFIT_ICONS = {"gunluk": "♥", "siyah": "■", "takim": "♦", "pijama": "☾", "forma": "⚑",
+                "kislik": "❄"}
+CACHE_BYTES = 32_000_000   # bellekte tutulan karelerin toplam bütçesi (~32 MB)
 # karakterin etrafındaki boş kenar payları (mantıksal piksel): sol, sağ, üst
 MARGIN_L, MARGIN_R, MARGIN_T = 10, 10, 11
 DEFAULT_WORDS = ["Seni seviyorum!"]
@@ -70,11 +80,13 @@ class Pet:
         self.label.pack()
 
         self.dpi = root.winfo_fpixels("1i") / 96
-        self.pal = palette(self.cfg.get("renkler"))
         self.look = self.cfg.get("gorunus", {})
-        self.cache = {}
+        self.pals = {}
+        self.cache = OrderedDict()
         self.bubble = Bubble(root, self.dpi)
         self.menu = RadialMenu(root, self.dpi)
+        self.sounds = Sounds(self.settings.get("ses", True))
+        self.signal = ShowSignal()
 
         self.state, self.mode = "idle", None    # mode: None | "tv" | "sleep" | "beat"
         self.t = self.state_t = self.timer = 0
@@ -82,10 +94,16 @@ class Pet:
         self.target_x = None
         self.look_dir = (0, 0)
         self.wander = self.settings.get("gezinme", True)
+        self.follow = self.settings.get("takip", False)
+        self.outfit = self.settings.get("kiyafet", "gunluk")
+        if self.outfit not in OUTFITS:
+            self.outfit = "gunluk"
         self.drag = None
         self.hidden = False
         self.bees = 0                            # arıların kalan süresi (tick)
         self.flies = 0                           # kelebeklerin kalan süresi (tick)
+        self.return_job = None
+        self.next_tick = None
 
         self.set_size(self.settings.get("boyut", "orta"), save=False)
         _, top, right, _ = work_area(root.winfo_screenwidth() // 2, 10, root)
@@ -101,32 +119,48 @@ class Pet:
         self.label.bind("<Double-Button-1>", self.on_double)
         self.label.bind("<Button-3>", self.show_menu)
 
-        # ilk açılışta (yalnızca .exe olarak) açılışta başlatmayı kendiliğinden aç
-        if first_run and getattr(sys, "frozen", False) and "--deneme" not in sys.argv:
+        # .exe olarak her açılışta başlangıç kaydını exe'nin şu anki yerine güncelle
+        # (taşınsa bile bilgisayar açılınca gelsin; Görev Yöneticisi'nden kapatılırsa kapalı kalır)
+        if getattr(sys, "frozen", False) and "--deneme" not in sys.argv:
             try:
                 set_startup(True, __file__)
             except OSError:
                 pass
-            self.save_settings()
+            if first_run:
+                self.save_settings()
+                threading.Thread(target=self.make_desktop_shortcut, daemon=True).start()
         root.after(TICK, self.tick)
         root.after(1500, self.keep_on_top)
+        root.after(400, self.check_signal)
         root.after(900, self.greet)
         self.schedule_auto_message()
 
     # ------------------------------------------------------------ yardımcılar
+    @staticmethod
+    def make_desktop_shortcut():
+        """İlk açılışta masaüstüne simgeli 'PixelBen' kısayolu koyar (zaten varsa dokunmaz)."""
+        try:
+            lnk = os.path.join(desktop_dir(), APP_NAME + ".lnk")
+            if not os.path.exists(lnk):
+                create_shortcut(lnk, sys.executable)
+        except (OSError, subprocess.SubprocessError):
+            pass
+
     def words(self):
         return self.cfg.get("mesajlar") or DEFAULT_WORDS
 
-    def say(self, s, ms=4500, marquee=False):
-        if not self.hidden:
-            self.bubble.show(s, *self.head_anchor(), ms=ms, marquee=marquee)
-            if s in self.cfg.get("arili_sozler", []):   # ör. "Arı Prensesim" -> arılar uçar
-                self.bees = max(self.bees, ms // TICK)
-            if s in self.cfg.get("kelebekli_sozler", []):   # "Aşk Kelebeğim" -> kelebekler
-                self.flies = max(self.flies, ms // TICK)
-
-    def say_random(self):
-        self.say(random.choice(self.words()))
+    def say(self, s, ms=4500, marquee=False, sound="konus"):
+        if self.hidden:
+            return
+        self.bubble.show(s, *self.head_anchor(), ms=ms, marquee=marquee)
+        if s in self.cfg.get("arili_sozler", []):       # ör. "Arı Prensesim" -> arılar uçar
+            self.bees = max(self.bees, ms // TICK)
+            sound = "viz" if sound == "konus" else sound
+        if s in self.cfg.get("kelebekli_sozler", []):   # "Aşk Kelebeğim" -> kelebekler
+            self.flies = max(self.flies, ms // TICK)
+            sound = "cin" if sound == "konus" else sound
+        if sound:
+            self.sounds.play(sound)
 
     def speak(self, msg=None, interrupt=True):
         """Bir söz söyler ve o söze özel pozu verir (config'teki soz_pozlari)."""
@@ -148,7 +182,8 @@ class Pet:
         return self.x + self.w / 2, self.y + top_of_head
 
     def save_settings(self):
-        self.settings.update(boyut=self.size_name, gezinme=self.wander)
+        self.settings.update(boyut=self.size_name, gezinme=self.wander, takip=self.follow,
+                             kiyafet=self.outfit, ses=self.sounds.enabled)
         try:
             os.makedirs(os.path.dirname(SETTINGS_PATH), exist_ok=True)
             with open(SETTINGS_PATH, "w", encoding="utf-8") as f:
@@ -161,6 +196,7 @@ class Pet:
         self.scale = max(1, round(SIZES[self.size_name] * self.dpi))
         self.w, self.h = W * self.scale, H * self.scale
         self.cache.clear()
+        self.cache_max = min(150, max(40, CACHE_BYTES // (self.w * self.h * 4)))
         if save:
             self.y = self.ground_y()
             self.save_settings()
@@ -177,15 +213,29 @@ class Pet:
             self._geo = geo
             self.root.geometry(geo)
 
+    def outfit_now(self):
+        return "pijama" if self.state == "sleep" else self.outfit   # uyurken pijama giyer
+
+    def palette_for(self, outfit):
+        if outfit not in self.pals:
+            colors = {**(self.cfg.get("renkler") or {}), **OUTFITS[outfit]["renk"]}
+            self.pals[outfit] = palette(colors)
+        return self.pals[outfit]
+
     def image_for(self, pose):
-        img = self.cache.get(pose)
-        if img is None:
-            if len(self.cache) > 600:
-                self.cache.clear()
-            grid = render(pose, self.pal, self.look)
-            base = tk.PhotoImage(width=W, height=H)
-            base.put(" ".join("{" + " ".join(c or KEY for c in row) + "}" for row in grid.px))
-            img = self.cache[pose] = base.zoom(self.scale, self.scale)
+        """Kareyi çizer; son kullanılan cache_max kare bellekte tutulur (LRU)."""
+        outfit = self.outfit_now()
+        key = (pose, outfit)
+        img = self.cache.get(key)
+        if img is not None:
+            self.cache.move_to_end(key)
+            return img
+        grid = render(pose, self.palette_for(outfit), {**self.look, "kiyafet": outfit})
+        base = tk.PhotoImage(width=W, height=H)
+        base.put(" ".join("{" + " ".join(c or KEY for c in row) + "}" for row in grid.px))
+        img = self.cache[key] = base.zoom(self.scale, self.scale)
+        if len(self.cache) > self.cache_max:
+            self.cache.popitem(last=False)
         return img
 
     def rest_state(self):
@@ -193,8 +243,9 @@ class Pet:
 
     def set_state(self, state, duration=0):
         self.state, self.state_t, self.timer = state, 0, duration
-        if state != "dance" and self.bubble.scroll:   # dans bitince kayan yazı da gitsin
+        if state != "dance" and self.bubble.scroll:   # dans bitince kayan yazı ve müzik de gitsin
             self.bubble.hide()
+            self.sounds.stop()
         if state == "tv":
             left, _, right, _ = self.area()
             self.look_dir = (-1 if self.x + self.w / 2 > (left + right) / 2 else 1, 0)
@@ -209,6 +260,8 @@ class Pet:
 
     # ------------------------------------------------------------ fare
     def on_press(self, e):
+        if self.menu.visible:                          # menü açıkken karaktere dokununca kapansın
+            self.menu.close()
         if self.busy():
             return
         self.drag = {"ox": e.x_root - self.x, "oy": e.y_root - self.y,
@@ -223,6 +276,7 @@ class Pet:
             if abs(e.x_root - d["sx"]) + abs(e.y_root - d["sy"]) < 6:
                 return
             d["moved"] = True
+            self.menu.close()
             self.set_state("drag")
         # ekrandan çıkmasın: karakter monitörün içinde kalır
         s = self.scale
@@ -270,20 +324,59 @@ class Pet:
     def hug(self):
         self.leave_scene()
         self.set_state("love", 70)
-        self.say(self.cfg.get("sarilma_sozu", "VİİİİİİK"), 3500)
+        self.say(self.cfg.get("sarilma_sozu", "VİİİİİİK"), 3500, sound="viik")
 
     def dance(self):
         self.leave_scene()
         self.set_state("dance", 110)
-        texts = self.cfg.get("dans_yazilari") or ["pırtık pırtık pırtık caaan"]
-        self.say(random.choice(texts), ms=110 * TICK, marquee=True)
+        text = random.choice(self.cfg.get("dans_yazilari") or ["pırtık pırtık pırtık caaan"])
+        bee = text in self.cfg.get("arili_sozler", [])
+        self.say(text, ms=110 * TICK, marquee=True, sound="vizdans" if bee else "dans")
 
     def flex(self):
         self.leave_scene()
         self.set_state("flex", 85)
 
+    def kiss(self):
+        """Öpücük atar: kalp ağzından fare imlecine uçar."""
+        self.leave_scene()
+        px, _ = self.root.winfo_pointerxy()
+        self.set_state("kissR" if px >= self.x + self.w / 2 else "kissL", 40)
+
+    def launch_kiss(self):
+        s = self.scale
+        start = (self.x + (OX + 16) * s, self.y + (OY + 16) * s)
+        end = self.root.winfo_pointerxy()
+        if abs(end[0] - start[0]) + abs(end[1] - start[1]) < 80 * self.dpi:
+            end = (start[0], start[1] - 150 * self.dpi)        # imleç çok yakınsa yukarı uçsun
+        self.sounds.play("opucuk")
+        FlyingHeart(self.root, start, end, s, on_arrive=lambda: self.sounds.play("pop"))
+
     def toggle_beat(self):
         self.set_mode(None if self.mode == "beat" else "beat")
+
+    def toggle_follow(self):
+        self.follow = not self.follow
+        if self.follow:
+            self.leave_scene()
+            if self.state in ("tv", "sleep"):
+                self.set_state("idle")
+        elif self.state == "walk":
+            self.set_state("idle")
+        self.save_settings()
+
+    def toggle_sound(self):
+        self.sounds.enabled = not self.sounds.enabled
+        if self.sounds.enabled:
+            self.sounds.play("pop")
+        else:
+            self.sounds.stop()
+        self.save_settings()
+
+    def set_outfit(self, outfit):
+        self.outfit = outfit
+        self.sounds.play("pop")
+        self.save_settings()
 
     def greet(self):
         self.speak()
@@ -303,22 +396,36 @@ class Pet:
         self.mode = None
         self.bees = self.flies = 0
         self.set_state("gym_out", GYM_FRAMES)
-        self.say(self.cfg.get("spor_sozu", "10 dk sonra gelicem"), 3000)
+        self.say(self.cfg.get("spor_sozu", "10 dk sonra gelicem"), 3000, sound="kapi")
 
     def go_away(self, minutes=10):
         self.hidden = True
         self.bubble.hide()
         self.root.withdraw()
         self.set_state("away")
-        self.root.after(int(minutes * 60000), self.come_back)
+        self.return_job = self.root.after(int(minutes * 60000), self.come_back)
 
     def come_back(self):
+        if self.return_job:
+            self.root.after_cancel(self.return_job)
+            self.return_job = None
         self.hidden = False
         self.y = self.ground_y()
         self.set_state("gym_in", GYM_FRAMES)
         self.label.config(image=self.image_for(pose_for("gym_in", 0)))
         self.root.deiconify()
         force_topmost(self.root)
+        self.sounds.play("kapi")
+
+    def check_signal(self):
+        """Exe'ye tekrar çift tıklanınca: spordaysa hemen dönsün, değilse kendini göstersin."""
+        if self.signal.triggered():
+            if self.state == "away":
+                self.come_back()
+            elif not self.busy():
+                force_topmost(self.root)
+                self.speak()
+        self.root.after(400, self.check_signal)
 
     def keep_on_top(self):
         if not self.hidden:
@@ -353,6 +460,15 @@ class Pet:
                 self.vx = self.vy = 0.0
                 self.set_state("land", 6)
 
+    def timed_sounds(self):
+        """Animasyonun belli karelerinde çalan sesler."""
+        s, t = self.state, self.state_t
+        cue = {("punchR", 2): "yumruk", ("punchL", 2): "yumruk", ("flex", 5): "yirtil",
+               ("flex", 10): "tada", ("gym_out", 38): "kapat", ("gym_in", 44): "kapat",
+               ("kalp", 1): "cin"}.get((s, t))
+        if cue:
+            self.sounds.play(cue)
+
     def tick(self):
         self.t += 1
         self.state_t += 1
@@ -360,13 +476,18 @@ class Pet:
         if s == "fall":
             self.fall_step()
         elif s == "walk":
+            if self.follow:
+                self.follow_target()
             dx = self.target_x - self.x
-            self.x += min(abs(dx), self.scale) * (1 if dx > 0 else -1)
+            step = self.scale * (2 if self.follow and abs(dx) > 120 * self.scale else 1)
+            self.x += min(abs(dx), step) * (1 if dx > 0 else -1)
             self.look_dir = (1 if dx > 0 else -1, 0)
-            if abs(dx) <= self.scale:
+            if abs(dx) <= step:
                 self.set_state("idle")
         elif self.timer:
             self.timer -= 1
+            if s in ("kissL", "kissR") and self.state_t == KISS_LAUNCH:
+                self.launch_kiss()
             if not self.timer:
                 if s == "gym_out":
                     self.go_away()
@@ -374,6 +495,7 @@ class Pet:
                     self.set_state(self.rest_state())
         elif s == "idle":
             self.idle_behaviour()
+        self.timed_sounds()
         if self.state not in ("drag", "fall"):
             self.y = self.ground_y()
         if not self.hidden:
@@ -384,13 +506,37 @@ class Pet:
             if self.flies:
                 self.flies -= 1
                 pose = pose._replace(fx=pose.fx + butterfly_fx(self.t))
+            if (self.outfit_now() == "forma" and pose.arms == "down" and pose.prop is None
+                    and not pose.chair and pose.door is None):
+                pose = pose._replace(prop=f"flag{(self.t // 4) % 2}")   # formalıyken bayrak
             self.label.config(image=self.image_for(pose))
             self.place()
             if self.bubble.visible:
                 self.bubble.follow(*self.head_anchor())
-        self.root.after(TICK, self.tick)
+        # zamanlamayı telafi et: iş ne kadar sürerse sürsün kareler 60 ms'de bir gelsin
+        now = time.perf_counter()
+        if self.next_tick is None or now - self.next_tick > 0.25:
+            self.next_tick = now
+        self.next_tick += TICK / 1000
+        self.root.after(max(1, int((self.next_tick - now) * 1000)), self.tick)
+
+    def follow_target(self):
+        """Peşimden gel modu: imlecin altına doğru yürür."""
+        px, _ = self.root.winfo_pointerxy()
+        left, _, right, _ = self.area()
+        target = min(max(px - self.w / 2, left), right - self.w)
+        if abs(target - self.x) > 20 * self.scale:
+            self.target_x = target
+            return True
+        center = self.x + self.w / 2
+        self.look_dir = (1 if px > center + 10 else (-1 if px < center - 10 else 0), 0)
+        return False
 
     def idle_behaviour(self):
+        if self.follow and not self.menu.visible:
+            if self.follow_target():
+                self.set_state("walk")
+            return
         if self.state_t % 40 == 0 and random.random() < 0.35:
             self.look_dir = (random.choice((-1, 0, 0, 1)), 0)
         if (self.wander and not self.menu.visible and self.state_t > 80
@@ -403,14 +549,22 @@ class Pet:
                 self.set_state("walk")
 
     # ------------------------------------------------------------ menü
+    def open_menu(self, items):
+        self.bubble.hide()
+        sit = 3 if self.state in ("tv", "sleep") else 0
+        cx = self.x + (OX + 16) * self.scale
+        cy = self.y + (OY + 20 + sit) * self.scale
+        self.menu.open(items, cx, cy, 21 * self.scale)
+        self.sounds.play("pop")
+
     def show_menu(self, e=None):
-        if self.menu.visible:
+        if self.menu.visible and e is not None:
             self.menu.close()
             return
         if self.busy():
             return
         tv, sleep, beat = (self.mode == m for m in ("tv", "sleep", "beat"))
-        items = [
+        self.open_menu([
             (0, "■" if tv else "▶", "Bitir" if tv else "Dizi",
              lambda: self.set_mode(None if tv else "tv"), tv),
             (0, "☀" if sleep else "☾", "Uyan" if sleep else "Uyu",
@@ -419,20 +573,25 @@ class Pet:
             (0, "♪", "Dans", self.dance, False),
             (0, "★", "Kaslar", self.flex, False),
             (0, "✊", "Döv", self.toggle_beat, beat),
+            (0, "♡", "Öpücük", self.kiss, False),
             (1, "⇆", "Gezin", self.toggle_wander, self.wander),
+            (1, "➜", "Peşimden", self.toggle_follow, self.follow),
+            (1, "✿", "Kıyafet", self.show_outfit_menu, False),
             (1, "↕", SIZE_NAMES[self.size_name], self.cycle_size, False),
+            (1, "♫", "Ses", self.toggle_sound, self.sounds.enabled),
             (1, "⚽", "Spora git", self.go_gym, False),
             (1, "✕", "Kapat", self.quit, False),
-        ]
-        self.bubble.hide()
-        sit = 3 if self.state in ("tv", "sleep") else 0
-        cx = self.x + (OX + 16) * self.scale
-        cy = self.y + (OY + 20 + sit) * self.scale
-        self.menu.open(items, cx, cy, 21 * self.scale)
+        ])
+
+    def show_outfit_menu(self):
+        items = [(0, OUTFIT_ICONS[k], v["ad"], (lambda k=k: self.set_outfit(k)), k == self.outfit)
+                 for k, v in OUTFITS.items()]
+        items.append((1, "↩", "Geri", self.show_menu, False))
+        self.open_menu(items)
 
     def toggle_wander(self):
         self.wander = not self.wander
-        if not self.wander and self.state == "walk":
+        if not self.wander and self.state == "walk" and not self.follow:
             self.set_state("idle")
         self.save_settings()
 
@@ -449,6 +608,7 @@ class Pet:
 def main():
     enable_dpi_awareness()
     if already_running():
+        ShowSignal.send()          # zaten açık: ona "görün" de ve çık
         return
     Pet().root.mainloop()
 

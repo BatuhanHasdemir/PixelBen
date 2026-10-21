@@ -68,6 +68,18 @@ def shade(hex_color, f):
     return f"#{r:02x}{g:02x}{b:02x}"
 
 
+# kıyafetler: ad (menüde görünen), renk değişiklikleri; ayrıntılar _body / _hat içinde çizilir
+OUTFITS = {
+    "gunluk": {"ad": "Günlük", "renk": {}},
+    "siyah": {"ad": "Siyah", "renk": {"gomlek": "#2b2b30", "pantolon": "#33363f"}},
+    "takim": {"ad": "Takım", "renk": {"gomlek": "#25324f", "pantolon": "#25324f",
+                                     "ayakkabi": "#40342e"}},
+    "pijama": {"ad": "Pijama", "renk": {"gomlek": "#7cb8f2", "pantolon": "#7cb8f2"}},
+    "forma": {"ad": "Forma", "renk": {"gomlek": "#f4f4f4", "pantolon": "#1e1e22"}},
+    "kislik": {"ad": "Kışlık", "renk": {"gomlek": "#2f6b4f", "pantolon": "#3a4466"}},
+}
+
+
 def palette(colors):
     c = {**DEFAULT_COLORS, **(colors or {})}
     return {
@@ -110,6 +122,14 @@ class Grid:
             for i, ch in enumerate(row):
                 if ch in colors:
                     self.dot(x + i, y + j, colors[ch])
+
+    def tint(self, x0, y0, x1, y1, c):
+        """Yalnızca zaten dolu olan pikselleri boyar (desen çizmek için)."""
+        for y in range(y0, y1 + 1):
+            for x in range(x0, x1 + 1):
+                gx, gy = x + self.ox, y + self.oy
+                if 0 <= gx < W and 0 <= gy < H and self.px[gy][gx] is not None:
+                    self.px[gy][gx] = c
 
     def outlined(self, color):
         src = self.px
@@ -174,8 +194,32 @@ def _body(g, d, p, look, top="shirt"):
     g.rect(11, 29 + d, 20, 29 + d, Td)
     g.dots([(15, 21 + d), (16, 21 + d)], p["Sd"])      # yaka
     g.dots([(14, 21 + d), (17, 21 + d)], Td)
-    if look.get("gomlekte_kalp", True):
+    outfit = look.get("kiyafet", "gunluk")
+    if outfit == "gunluk" and look.get("gomlekte_kalp", True):
         g.pattern(13, 23 + d, ["XX.XX", "XXXXX", ".XXX.", "..X.."], {"X": p["W"]})
+    elif outfit == "takim":                             # beyaz gömlek, kırmızı kravat, cep mendili
+        g.rect(14, 21 + d, 17, 22 + d, p["W"])
+        g.rect(15, 23 + d, 16, 24 + d, p["W"])
+        g.rect(15, 21 + d, 16, 21 + d, "#a61e1e")
+        g.rect(15, 22 + d, 16, 26 + d, "#e03131")
+        g.rect(15, 27 + d, 16, 27 + d, "#a61e1e")
+        g.dots([(13, 22 + d), (14, 23 + d), (18, 22 + d), (17, 23 + d)], Td)
+        g.dots([(18, 24 + d), (19, 24 + d)], p["W"])
+    elif outfit == "pijama":                            # yatay çizgiler, düğmeler
+        for y in (23, 26):
+            g.tint(11, y + d, 20, y + d, "#d0e8ff")
+        g.dots([(15, 24 + d), (15, 27 + d)], p["W"])
+    elif outfit == "forma":                             # siyah-beyaz dikey çubuklar
+        for x in (13, 14, 17, 18):
+            g.tint(x, 21 + d, x, 29 + d, "#1e1e22")
+        g.dots([(14, 21 + d), (17, 21 + d)], "#1e1e22")
+    elif outfit == "kislik":                            # kazak deseni + kırmızı atkı
+        for x in range(11, 21):
+            g.dot(x, 25 + (x % 2) + d, "#f1f3f5")
+        g.rect(12, 20 + d, 19, 21 + d, "#e03131")
+        g.rect(17, 22 + d, 18, 27 + d, "#e03131")
+        g.rect(17, 24 + d, 18, 24 + d, "#f1f3f5")
+        g.dots([(17, 28 + d), (18, 28 + d)], "#a61e1e")
     if top == "torn":                                   # ortadan yırtılma
         for y in range(21, 30):
             w, j = (y - 21) // 3 + 1, y % 2
@@ -348,6 +392,15 @@ def _arms(g, d, arms, p):
         g.rect(21, 21 + d, 22, 23 + d, Td)
         g.rect(17, 24 + d, 22, 25 + d, S)
         g.rect(16, 24 + d, 17, 25 + d, Sd)
+    elif arms == "kiss":                                # eli dudağında öpücük hazırlığı
+        down(0)
+        g.rect(21, 21 + d, 22, 23 + d, Td)
+        g.rect(19, 19 + d, 20, 20 + d, Sd)
+        g.rect(17, 17 + d, 18, 18 + d, Sd)
+        g.dots([(16, 17 + d), (16, 18 + d)], p["K"])
+    elif arms in ("kissL", "kissR"):                    # öpücüğü gönderdiği yana kol uzatır
+        side = 0 if arms == "kissL" else 1
+        out(side), down(1 - side)
     elif arms in ("flex1", "flex2"):
         rows = FLEX1 if arms == "flex1" else FLEX2
         colors = {"S": S, "d": Sd}
@@ -378,6 +431,31 @@ def _arms(g, d, arms, p):
         down(0), down(1)
 
 
+def _hat(g, d, p, look):
+    """Kıyafete ait şapka: pijamada uyku şapkası, kışlıkta bere (arkadan da görünür)."""
+    outfit = look.get("kiyafet", "gunluk")
+    white = "#f1f3f5"
+    if outfit == "pijama":
+        cap = "#4dabf7"
+        g.rect(11, 0 + d, 20, 0 + d, cap)
+        g.rect(9, 1 + d, 22, 4 + d, cap)
+        g.rect(12, 2 + d, 19, 2 + d, "#a5d8ff")
+        g.rect(8, 5 + d, 23, 6 + d, white)
+        g.rect(20, 0 + d, 23, 1 + d, cap)               # yana sarkan uç
+        g.rect(23, 1 + d, 25, 3 + d, cap)
+        g.rect(25, 3 + d, 26, 6 + d, cap)
+        g.rect(25, 6 + d, 27, 8 + d, "#ffffff")         # ponpon
+    elif outfit == "kislik":
+        beanie = "#e03131"
+        g.rect(10, 0 + d, 21, 0 + d, beanie)
+        g.rect(9, 1 + d, 22, 4 + d, beanie)
+        for x in range(10, 22, 2):
+            g.dot(x, 3 + d, "#a61e1e")                  # örgü dokusu
+        g.rect(8, 5 + d, 23, 6 + d, white)
+        g.rect(15, -2 + d, 16, -1 + d, "#ffffff")       # ponpon
+        g.dots([(14, -1 + d), (17, -1 + d)], "#ffffff")
+
+
 def draw_character(pose, p, look):
     g = Grid(OX + pose.kx, OY)
     d = pose.dy
@@ -388,5 +466,6 @@ def draw_character(pose, p, look):
         look = {**look, "gomlekte_kalp": False}
     _body(g, d, p, look, pose.top)
     _head(g, d, pose, p, look)
+    _hat(g, d, p, look)
     _arms(g, d, pose.arms, p)
     return g.outlined(p["K"])

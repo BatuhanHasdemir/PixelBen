@@ -143,6 +143,17 @@ def draw_popcorn(p, d):
     return g.outlined(p["K"])
 
 
+def draw_flag(p, frame, kx, d):
+    """Formalıyken sağ elde dalgalanan siyah-beyaz bayrak."""
+    g = Grid(OX + kx, OY)
+    g.rect(23, 4 + d, 23, 29 + d, "#ced4da")             # sap
+    g.dot(23, 3 + d, "#fcc419")                          # sapın topuzu
+    for x in range(24, 32):
+        wave = (0, 1, 1, 0)[(x - 24 + frame * 2) % 4]
+        g.rect(x, 4 + d + wave, x, 10 + d + wave, "#1e1e22" if x <= 27 else "#f8f9fa")
+    return g.outlined(p["K"])
+
+
 def draw_fx(fx, p):
     g = Grid()
     for kind, x, y in fx:
@@ -196,6 +207,8 @@ def render(pose, p, look):
         g = draw_character(pose, p, look)
     if pose.prop == "popcorn":
         g.paste(draw_popcorn(p, pose.dy))
+    elif pose.prop and pose.prop.startswith("flag"):
+        g.paste(draw_flag(p, int(pose.prop[-1]), pose.kx, pose.dy))
     if pose.fx:
         g.paste(draw_fx(pose.fx, p))
     return g
@@ -292,7 +305,14 @@ def _gym(t, leaving):
     return Pose(door=(0.0, 0.0), zoom=0)
 
 
+KISS_LAUNCH = 10   # öpücük kalbinin fırladığı kare
+
+
 def pose_for(state, t, look=(0, 0)):
+    if state in ("kissL", "kissR"):                     # öpücük: önce el dudakta, sonra gönderir
+        if t < KISS_LAUNCH:
+            return Pose(arms="kiss", eyes="closed", mouth="o")
+        return Pose(arms=state, eyes="happy")
     if state in PHRASE_POSES:
         return _phrase(state, t)
     if state in ("gym_out", "gym_in"):
