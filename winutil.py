@@ -5,7 +5,7 @@ import subprocess
 import sys
 from ctypes import wintypes
 
-APP_NAME = "PixelBen"
+APP_NAME = "PixelBen"      # main.py config'teki "uygulama_adi" ile değiştirir
 RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
 IS_WIN = sys.platform == "win32"
 
@@ -44,7 +44,10 @@ def already_running():
 
 class ShowSignal:
     """İkinci kez açılınca ilk kopyaya 'görün' demek için isimli Windows olayı."""
-    NAME = APP_NAME + "_goster"
+
+    @staticmethod
+    def name():
+        return APP_NAME + "_goster"
 
     def __init__(self):
         self.h = None
@@ -53,7 +56,7 @@ class ShowSignal:
         self.k32 = ctypes.WinDLL("kernel32", use_last_error=True)
         self.k32.CreateEventW.restype = wintypes.HANDLE
         self.k32.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
-        self.h = self.k32.CreateEventW(None, False, False, self.NAME)   # kendiliğinden sıfırlanır
+        self.h = self.k32.CreateEventW(None, False, False, self.name())  # kendiliğinden sıfırlanır
 
     def triggered(self):
         return bool(self.h) and self.k32.WaitForSingleObject(self.h, 0) == 0
@@ -66,7 +69,7 @@ class ShowSignal:
         k32.OpenEventW.restype = wintypes.HANDLE
         k32.SetEvent.argtypes = [wintypes.HANDLE]
         k32.CloseHandle.argtypes = [wintypes.HANDLE]
-        h = k32.OpenEventW(0x0002, False, cls.NAME)               # EVENT_MODIFY_STATE
+        h = k32.OpenEventW(0x0002, False, cls.name())             # EVENT_MODIFY_STATE
         if h:
             k32.SetEvent(h)
             k32.CloseHandle(h)

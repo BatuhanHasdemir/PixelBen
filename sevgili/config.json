@@ -1,0 +1,91 @@
+{
+  "uygulama_adi": "PixelSevgilim",
+  "baglanti": {
+    "oda": ""
+  },
+  "gorunus": {
+    "sac_stili": "uzun",
+    "kakul": false,
+    "fiyonk": false,
+    "kirpik": true,
+    "crop": true,
+    "alt": "sort",
+    "kas_yirtma": false,
+    "sakal": false,
+    "kirli_sakal": false,
+    "gozluk": false,
+    "gomlekte_kalp": false
+  },
+  "renkler": {
+    "sac": "#6e4428",
+    "ten": "#f6cfb0",
+    "goz": "#3b2416",
+    "dudak": "#d6336c",
+    "gomlek": "#ffd43b",
+    "pantolon": "#3b5a92",
+    "bacak": "#f6cfb0",
+    "ayakkabi": "#f783ac",
+    "koltuk": "#f06595"
+  },
+  "kiyafetler": [
+    "gunluk",
+    "elbise",
+    "salopet",
+    "siyah",
+    "forma",
+    "kislik",
+    "noel"
+  ],
+  "kiyafet_ozel": {
+    "elbise": {
+      "renk": {
+        "gomlek": "#25335e",
+        "pantolon": "#25335e"
+      },
+      "puantiye": false
+    },
+    "siyah": {
+      "crop": false,
+      "alt": "etek"
+    },
+    "kislik": {
+      "renk": {
+        "gomlek": "#25335e",
+        "pantolon": "#3b5a92"
+      }
+    },
+    "noel": {
+      "alt": "etek"
+    }
+  },
+  "spora_git": "yumurta",
+  "yumurta_sozu": "Ben yumurtayım!",
+  "dov": "cicek",
+  "kaslar": "twerk",
+  "mesajlar": [
+    "Seni seviyorum!",
+    "Aşkım benim",
+    "Özledim seni",
+    "Sen bir tanesin",
+    "Ballıko",
+    "MUNNUK"
+  ],
+  "dans_yazilari": [
+    "Hoplayı ver çekirge, zıplayı ver çekirge, mimimimmimimimi çekirge ♪ Ağzındaki sakızı şişirip şişirip arsız arsız patlatıyoooor, salla salla"
+  ],
+  "soz_pozlari": {
+    "Seni seviyorum!": "kalp",
+    "Aşkım benim": "reverans",
+    "Özledim seni": "kanat",
+    "Sen bir tanesin": "goz_kirp",
+    "Ballıko": "yiyecem",
+    "MUNNUK": "yanak"
+  },
+  "arili_sozler": [
+    "Ballıko"
+  ],
+  "kelebekli_sozler": [],
+  "sarilma_sozu": "VİİİİİİK",
+  "otomatik_mesaj_dakika": 20,
+  "noel_sozu": "Mutlu yıllaaar!"
+}

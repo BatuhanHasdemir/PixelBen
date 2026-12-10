@@ -1,4 +1,8 @@
 {
+  "uygulama_adi": "PixelBen",
+  "baglanti": {
+    "oda": ""
+  },
   "gorunus": {
     "sac_stili": "kisa",
     "sakal": false,

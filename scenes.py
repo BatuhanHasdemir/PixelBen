@@ -23,6 +23,43 @@ PHRASE_POSES = ("kalp", "yanak", "yiyecem", "goz_kirp", "reverans", "kanat")
 DUMBBELL = ["XX.....XX", "XXXXXXXXX", "XX.....XX"]
 DOOR_TOP, DOOR_BOTTOM = 7, 50          # kare koordinatı
 GYM_FRAMES = 52
+TULIP = ["X.X.X", "XXXXX", "XhXXX", "XXXXX", ".XXX.", "..G..", "GGG..", "..GGG", "..G.."]
+FLOWER_COLORS = [("#ff6b9a", "#ffc2d6"), ("#ffd43b", "#fff3bf"), ("#e03131", "#ff8787")]
+WIGGLE_L = [".X", "X.", "X.", ".X"]    # kalça sallanırken yanlardaki hareket çizgileri
+WIGGLE_R = ["X.", ".X", ".X", "X."]
+TWERK_FRAMES = 85                      # twerk'ün toplam süresi (kare)
+TWERK_START, TWERK_END = 10, 77        # arkasını dönüp sallamaya başladığı / geri döndüğü kare
+# "Tır yap": biri osurur (yeşil gaz bulutu öbürüne süzülür), öbürü koklayıp bayılır
+GAS_BIG = [".XXX.", "XXhXX", "XXXXX", ".XXX."]
+GAS_SMALL = [".X.", "XhX", ".X."]
+GAS_COLORS = {"X": "#94d82d", "h": "#d8f5a2"}
+FART_FRAMES = 52                       # osuranın toplam süresi
+FART_AT = 14                           # gazın çıktığı kare
+SNIFF_AT = 22                          # öbürünün kokuyu aldığı kare
+SNIFF_FAINT = 30                       # öbürünün bayılmaya başladığı kare
+SNIFF_FRAMES = SNIFF_AT + 100          # bayılanın toplam süresi (sonra kalkar)
+FAINT_DIZZY = 10                       # bayılırken ayakta sersemlediği kare sayısı
+EGG_SHELL, EGG_DROP = 12, 30           # "Ben yumurtayım": yumurtaya dönüştüğü / düşmeye başladığı kare
+EGG_HATCH_FRAMES = 50                  # geri gelişte yere düşen yumurtadan çıkışı
+EGG_CRACK, EGG_OPEN = 18, 26
+NOEL_RISE, NOEL_SINK = 14, 14         # yılbaşı ağacının yerden çıkışı / yere batışı (kare)
+NOEL_JUMP, NOEL_JUMPS, NOEL_LIFT = 12, 6, 9   # bir zıplama (kare), zıplama sayısı, yükseklik
+NOEL_JUMP_START = NOEL_RISE + 4
+NOEL_JUMP_END = NOEL_JUMP_START + NOEL_JUMP * NOEL_JUMPS
+NOEL_FRAMES = NOEL_JUMP_END + 6 + NOEL_SINK   # ağaç tamamen kaybolana kadar
+BURGER_BITE, BURGER_BITES = 16, 4      # bir ısırık döngüsü (kare) ve ısırık sayısı
+BURGER_FRAMES = BURGER_BITE * BURGER_BITES + 36
+BURGER = ["...TTTT...", ".TTsTTsTT.", "TTTTTTTTTT", "LLLLLLLLLL", "MMMMMMMMMM", "CCCCCCCCCC",
+          ".BBBBBBBB."]
+BURGER_COLORS = {"T": "#e09a3e", "s": "#fff3d6", "L": "#69c34a", "M": "#7a4524", "C": "#ffd43b",
+                 "B": "#d98b35"}
+# yumurta kabuğu: satır -> (sol, sağ) karakter koordinatında; üstte kırık kenar
+EGG_ROWS = {18: (6, 25), 19: (5, 26), 20: (5, 26), **{y: (4, 27) for y in range(21, 32)},
+            32: (5, 26), 33: (5, 26), 34: (6, 25), 35: (7, 24), 36: (8, 23), 37: (10, 21),
+            38: (12, 19)}
+EGG_COLORS = ("#fff6e5", "#ead8b8", "#ffffff", "#dcc29a")   # kabuk, gölge, parlama, benek
+SHELL_BIT = [".KKK.", "KWWWK", "KWWK.", ".KK.."]
+LIE_Y = 25                             # yatarken karakterin kare içindeki yüksekliği
 
 
 def draw_door(p, rise, opened):
@@ -154,11 +191,74 @@ def draw_flag(p, frame, kx, d):
     return g.outlined(p["K"])
 
 
+def draw_flower(p, k, kx, d):
+    """Elinde tuttuğu lale (k: renk)."""
+    g = Grid(OX + kx, OY)
+    main, light = FLOWER_COLORS[k % len(FLOWER_COLORS)]
+    g.pattern(13, 20 + d, TULIP, {"X": main, "h": light, "G": "#40c057"})
+    return g.outlined(p["K"])
+
+
+def draw_egg(p, part, kx):
+    """Yumurta kabuğu: "egg" bütün, "eggcrack" çatlamış, "eggbottom" kırılmış alt yarısı."""
+    g = Grid(OX + kx, OY)
+    base, shade_c, light, speck = EGG_COLORS
+    top = 30 if part == "eggbottom" else 18
+    for y, (l, r) in EGG_ROWS.items():
+        if y < top:
+            continue
+        g.rect(l, y, r, y, base)
+        g.rect(max(l, r - 2), y, r, y, shade_c)
+    g.rect(10, 37, 21, 38, shade_c)
+    l, r = EGG_ROWS[top]
+    for x in range(l, r + 1):                       # kırık kenarın dişleri
+        if x % 4 in (2, 3):
+            g.dot(x, top - 1, base)
+    if part != "eggbottom":
+        g.dots([(8, 21), (8, 22), (9, 20)], light)
+        g.dots([(12, 30), (20, 25), (17, 34)], speck)
+    if part == "eggcrack":
+        for x in range(5, 27):
+            g.dot(x, 27 + (x // 2) % 2, "#8a6d3b")
+    return g.outlined(p["K"])
+
+
+def burger_rows(stage):
+    """Hamburger deseni; stage 0 bütün, her ısırıkta sağdan biraz eksilir, 4'te biter."""
+    if stage <= 0:
+        return BURGER
+    cut = (10, 8, 6, 3, 0)[min(stage, 4)]
+    return ["".join(ch if x < cut + (1 if y in (0, 6) else 0) else "."
+                    for x, ch in enumerate(row)) for y, row in enumerate(BURGER)]
+
+
+def draw_burger(p, stage, up, kx, d):
+    """Elinde tuttuğu hamburger; up=True iken ağzına götürmüş."""
+    g = Grid(OX + kx, OY)
+    if stage < 4:
+        g.pattern(11, (16 if up else 18) + d, burger_rows(stage), BURGER_COLORS)
+    return g.outlined(p["K"])
+
+
+def lie_down(src):
+    """Karakteri 90° döndürüp yere yatırır (bayılınca): baş sağda, ayaklar solda."""
+    g = Grid()
+    for y, row in enumerate(src.px):
+        for x, c in enumerate(row):
+            if c is not None:
+                nx, ny = 4 + 39 - (y - OY), LIE_Y + (x - OX)
+                if 0 <= nx < W and 0 <= ny < H:
+                    g.px[ny][nx] = c
+    return g
+
+
 def draw_fx(fx, p):
     g = Grid()
     for kind, x, y in fx:
         if kind == "heart":
             g.pattern(x, y, HEART, {"X": p["heart"], "h": p["heartL"]})
+        elif kind in ("gas", "gasS"):
+            g.pattern(x, y, GAS_BIG if kind == "gas" else GAS_SMALL, GAS_COLORS)
         elif kind == "zbig":
             g.pattern(x, y, Z_BIG, {"X": p["z"]})
         elif kind == "zsmall":
@@ -173,10 +273,18 @@ def draw_fx(fx, p):
             g.pattern(x, y, POW, {"X": "#ffe066"})
         elif kind == "star":
             g.pattern(x, y, STAR, {"X": "#ffd43b"})
+        elif kind == "shell":                           # kırılan yumurta kabuğu parçası
+            g.pattern(x, y, SHELL_BIT, {"K": "#2a1a17", "W": EGG_COLORS[0]})
+        elif kind == "snow":                            # kar tanesi
+            g.pattern(x, y, STAR, {"X": "#f1f3f5"})
+        elif kind == "crumb":                           # hamburger kırıntısı
+            g.dot(x, y, BURGER_COLORS["T"])
         elif kind == "shine":
             g.pattern(x, y, SHINE, {"X": "#fff9db"})
         elif kind == "rag":
             g.pattern(x, y, RAG, {"X": p["T"]})
+        elif kind in ("wigL", "wigR"):
+            g.pattern(x, y, WIGGLE_L if kind == "wigL" else WIGGLE_R, {"X": "#ffffff"})
         elif kind.startswith("fly"):                    # fly<renk><kanat>
             main_c, light_c = FLY_COLORS[int(kind[3])]
             g.pattern(x, y, FLY_OPEN if kind[4] == "1" else FLY_SHUT,
@@ -203,12 +311,20 @@ def render(pose, p, look):
         g = draw_chair_back(p)
         g.paste(draw_character(pose, p, look))
         g.paste(draw_chair_front(p))
+    elif pose.lie:
+        g = lie_down(draw_character(pose, p, look))
     else:
         g = draw_character(pose, p, look)
     if pose.prop == "popcorn":
         g.paste(draw_popcorn(p, pose.dy))
     elif pose.prop and pose.prop.startswith("flag"):
         g.paste(draw_flag(p, int(pose.prop[-1]), pose.kx, pose.dy))
+    elif pose.prop and pose.prop.startswith("flower"):
+        g.paste(draw_flower(p, int(pose.prop[-1]), pose.kx, pose.dy))
+    elif pose.prop in ("egg", "eggcrack", "eggbottom"):
+        g.paste(draw_egg(p, pose.prop, pose.kx))
+    elif pose.prop and pose.prop.startswith("burger"):      # burger<ısırık><u: ağızda>
+        g.paste(draw_burger(p, int(pose.prop[6]), pose.prop.endswith("u"), pose.kx, pose.dy))
     if pose.fx:
         g.paste(draw_fx(pose.fx, p))
     return g
@@ -262,8 +378,15 @@ def _punch(state, t):
                 arms="out" if 2 <= t < 6 else "down")
 
 
-def _flex(t):
-    """Tişörtü yırtıp kas gösterme."""
+def _flex(t, tear=True):
+    """Tişörtü yırtıp kas gösterme (tear=False: tişört yerinde kalır, sadece kol kası)."""
+    if not tear:
+        if t < 9:                                       # güç toplama
+            return Pose(arms="up", eyes="closed", mouth="grit", kx=(t % 2) * 2 - 1 if t > 4 else 0)
+        beat = (t // 6) % 2
+        fx = (("shine", 3, 21),) if (t // 4) % 2 else (("shine", 40, 21),)
+        return Pose(dy=beat, arms="flex1" if beat else "flex2", fx=fx,
+                    eyes="happy" if (t // 12) % 2 else "wink", mouth="laugh")
     if t < 4:
         return Pose(arms="grab", eyes="closed", mouth="grit")
     if t < 9:
@@ -280,6 +403,31 @@ def _flex(t):
     beat = (t // 6) % 2
     return Pose(dy=beat, arms="flex1" if beat else "flex2", top="bare", fx=tuple(fx),
                 eyes="happy" if (t // 12) % 2 else "open", mouth="smile")
+
+
+def _twerk(t):
+    """Twerk: göz kırpıp arkasını döner, dizlerini kırıp kalçasını sallar
+    (önce yukarı aşağı, sonra sağa sola, sonra eller havada); en sonda dönüp güler."""
+    if t < 6:
+        return Pose(arms="upR", eyes="wink", mouth="laugh", fx=(("shine", 39, 12),))
+    if t < TWERK_START:
+        return Pose(eyes="back")
+    if t >= TWERK_END:
+        fx = (("shine", 3, 14),) if (t // 4) % 2 else (("shine", 39, 12),)
+        return Pose(arms="thumb", eyes="wink", mouth="laugh", fx=fx)
+    k = t - TWERK_START
+    hx, hy, arms = 0, (k // 2) % 2, "knees"
+    if 24 <= k < 44:                                    # sağa sola
+        hx, hy = (-1, 1)[(k // 2) % 2], (k // 4) % 2
+    elif k >= 44:                                       # eller havada
+        arms = "up"
+    fx = list(_notes(t))
+    if hy or hx:
+        if hx <= 0:
+            fx.append(("wigL", 10, 41 + hy))
+        if hx >= 0:
+            fx.append(("wigR", 36, 41 + hy))
+    return Pose(eyes="back", dy=1, arms=arms, legs=f"twerk{hx + 1}{hy}", fx=tuple(fx))
 
 
 def _gym(t, leaving):
@@ -306,9 +454,160 @@ def _gym(t, leaving):
 
 
 KISS_LAUNCH = 10   # öpücük kalbinin fırladığı kare
+HIGHFIVE_HIT = 5   # çak: ellerin buluştuğu kare
 
 
-def pose_for(state, t, look=(0, 0)):
+def _highfive(state, t):
+    """Çak: iki karakter yan yana, içteki elleri havada buluşur.
+    cakR: sağ elini kaldıran (soldaki karakter), cakL: sol elini kaldıran (sağdaki)."""
+    if t < HIGHFIVE_HIT:
+        return Pose(arms="upR" if state == "cakR" else "upL", mouth="o")
+    if t < HIGHFIVE_HIT + 8:
+        fx = ()
+        if state == "cakR":                             # çarpışma yıldızı (bir kez çizilsin)
+            fx = (("pow", 31, 18),) if t < HIGHFIVE_HIT + 4 else (("star", 33, 15), ("star", 38, 20))
+        return Pose(arms="upR" if state == "cakR" else "upL", eyes="happy", mouth="laugh",
+                    kx=(-1 if state == "cakR" else 1) if t < HIGHFIVE_HIT + 2 else 0, fx=fx)
+    return Pose(arms="up", eyes="happy", mouth="laugh", dy=(t // 3) % 2)
+
+
+def _stars(t, cx, cy, rx, ry):
+    """Başın etrafında dönen sersemlik yıldızları."""
+    fx = []
+    for i in range(3):
+        a = t * 0.55 + i * 2.094
+        fx.append(("star", round(cx + rx * math.cos(a)), round(cy + ry * math.sin(a))))
+    return tuple(fx)
+
+
+def _faint(t):
+    """Bayılma: önce ayakta sersemler, sonra yere yığılır; bir süre yıldızlar, sonra uyur."""
+    if t < FAINT_DIZZY:
+        return Pose(eyes="x", mouth="o", arms="up" if (t // 2) % 2 else "out",
+                    kx=(-1, 0, 1, 0)[t % 4], fx=_stars(t, 22, 10, 9, 2.5))
+    k = t - FAINT_DIZZY
+    if k < 40:
+        return Pose(lie=True, eyes="x", mouth="o", fx=_stars(t, 35, 27, 8, 2))
+    fx = []
+    for ph in (0, 10, 20):
+        z = (k + ph) % 30
+        if z < 28:
+            fx.append(("zbig" if z > 14 else "zsmall", 36 + z // 4, 30 - z // 2))
+    breath = (k // 12) % 2
+    return Pose(lie=True, eyes="closed", mouth="o" if breath else "flat", fx=tuple(fx))
+
+
+def _wobble(t, speed=2):
+    return (0, 1, 0, -1)[(t // speed) % 4]
+
+
+def _fart(t, side):
+    """Tır yapan: sinsice güler, ıkınır, gaz kalçasından öbürüne (side: +1 sağ, -1 sol)
+    doğru süzülür, sonra kahkaha atar."""
+    if t < 6:
+        return Pose(eyes="wink", mouth="laugh", look=(side, 0))
+    if t < FART_AT:
+        return Pose(eyes="closed", mouth="grit", dy=1, kx=(t % 2) * side)
+    fx = []
+    for i in range(4):                                  # arka arkaya çıkan bulutlar
+        k = t - FART_AT - 4 * i
+        if 0 <= k < 22:
+            big = k > 4
+            w = 5 if big else 3
+            x = 30 + k if side > 0 else 18 - w - k
+            fx.append(("gas" if big else "gasS", x, 40 - k // 3 - (i % 2)))
+    return Pose(eyes="happy", mouth="laugh", arms="upR" if side > 0 else "upL",
+                dy=(t // 4) % 2, fx=tuple(fx))
+
+
+def _sniff(t, side):
+    """Tıra maruz kalan: bekler, gaz yüzüne gelince yüzünü buruşturur, sonra bayılır
+    (side: osuranın olduğu yan)."""
+    if t < SNIFF_AT:
+        return Pose(eyes="open", look=(side, 0))
+    gas_x = 33 if side > 0 else 10
+    if t < SNIFF_FAINT:
+        fx = (("gas", gas_x, 23 + t % 2), ("gasS", gas_x + side * 2, 29 - t % 2))
+        return Pose(eyes="wide", mouth="grit", arms="cheeks", kx=(-1, 0, 1, 0)[t % 4], fx=fx)
+    pose = _faint(t - SNIFF_FAINT)
+    if t < SNIFF_FAINT + 8:                             # kalan gaz dağılırken
+        pose = pose._replace(fx=pose.fx + (("gasS", gas_x, 21 - (t - SNIFF_FAINT)),))
+    return pose
+
+
+def _egg_out(t):
+    """"Ben yumurtayım!": kollar havada söyler, yumurtaya dönüşüp sallanır, sonra düşer."""
+    if t < EGG_SHELL:
+        return Pose(arms="up", eyes="happy", mouth="laugh", dy=(t // 3) % 2)
+    if t < EGG_DROP:
+        return Pose(eyes="happy", mouth="smile", prop="egg", kx=_wobble(t))
+    return Pose(eyes="x", mouth="o", prop="egg")
+
+
+def _egg_hatch(t):
+    """Gökten düşen yumurta yere iner, sallanır, çatlar ve içinden çıkar."""
+    if t < 6:
+        return Pose(eyes="closed", mouth="grit", prop="egg")
+    if t < EGG_CRACK:
+        return Pose(eyes="open", mouth="o", prop="egg", kx=_wobble(t, 3))
+    if t < EGG_OPEN:
+        return Pose(eyes="closed", mouth="grit", prop="eggcrack", kx=_wobble(t, 1))
+    k = t - EGG_OPEN
+    fx = []
+    if k < 12:                                         # kabuk parçaları dört yana saçılır
+        fx = [("shell", 7 - k, 20 - k + k * k // 8), ("shell", 36 + k, 20 - k + k * k // 8),
+              ("shell", 13 - k // 2, 14 - k), ("shell", 30 + k // 2, 14 - k)]
+        if k < 5:
+            fx.append(("pow", 20, 0))
+    return Pose(arms="up", eyes="happy", mouth="laugh", prop="eggbottom", fx=tuple(fx),
+                dy=(k // 4) % 2)
+
+
+def _burger(t, look):
+    """Hamburger yer: ağzına götürüp ısırır, çiğner; bitince kalpler çıkar."""
+    if t >= BURGER_BITE * BURGER_BITES:
+        return Pose(eyes="happy", mouth="laugh", look=look, fx=_hearts(t))
+    n, k = divmod(t, BURGER_BITE)
+    if 8 <= k < 12:                                    # ısırık
+        return Pose(arms="hold", eyes="closed", mouth="chomp", look=look,
+                    prop=f"burger{n}u")
+    stage = n + 1 if k >= 12 else n
+    fx = ()
+    if k >= 12:                                        # kırıntılar düşer
+        fx = (("crumb", 18, 22 + (k - 12) * 3), ("crumb", 30, 23 + (k - 12) * 3))
+    return Pose(arms="hold", eyes="happy", mouth="o" if (k // 2) % 2 else "smile", look=look,
+                prop=f"burger{stage}d", fx=fx)
+
+
+def noel_lift(t):
+    """Noel sahnesinde t. karede yerden yükseklik (kare piksel): art arda zıplamalar."""
+    if not NOEL_JUMP_START <= t < NOEL_JUMP_END:
+        return 0
+    k = (t - NOEL_JUMP_START) % NOEL_JUMP
+    return round(4 * NOEL_LIFT * k * (NOEL_JUMP - k) / NOEL_JUMP ** 2)
+
+
+def _snow(t):
+    fx = []
+    for x0, ph in ((3, 0), (41, 9), (8, 15), (36, 22)):
+        k = (t + ph) % 28
+        fx.append(("snow", x0 + (k // 6) % 2, k - 3))
+    return tuple(fx)
+
+
+def _noel(t, look):
+    """İkisi de Noel kıyafetindeyken: aralarında ağaç çıkar, şaşırırlar, zıplarlar."""
+    if t < NOEL_JUMP_START:
+        return Pose(arms="out", eyes="wide", mouth="o", look=look)
+    if t < NOEL_JUMP_END:
+        k = (t - NOEL_JUMP_START) % NOEL_JUMP
+        crouch = k in (0, NOEL_JUMP - 1)                # kalkış ve iniş anında çömelir
+        return Pose(arms="down" if crouch else "up", dy=1 if crouch else 0, eyes="happy",
+                    mouth="laugh", look=look, fx=_snow(t))
+    return Pose(eyes="happy", mouth="laugh", look=look, fx=_snow(t))
+
+
+def pose_for(state, t, look=(0, 0), tear=True):
     if state in ("kissL", "kissR"):                     # öpücük: önce el dudakta, sonra gönderir
         if t < KISS_LAUNCH:
             return Pose(arms="kiss", eyes="closed", mouth="o")
@@ -320,7 +619,34 @@ def pose_for(state, t, look=(0, 0)):
     if state in ("punchR", "punchL"):
         return _punch(state, t)
     if state == "flex":
-        return _flex(t)
+        return _flex(t, tear)
+    if state == "twerk":
+        return _twerk(t)
+    if state == "osur":
+        return _fart(t, 1 if look[0] >= 0 else -1)
+    if state == "tirlandi":
+        return _sniff(t, 1 if look[0] >= 0 else -1)
+    if state in ("cakL", "cakR"):
+        return _highfive(state, t)
+    if state == "faint":
+        return _faint(t)
+    if state == "egg_out":
+        return _egg_out(t)
+    if state == "egg_in":                              # gökten düşen yumurta
+        return Pose(eyes="open", mouth="o", prop="egg")
+    if state == "egg_hatch":
+        return _egg_hatch(t)
+    if state == "yemek_bekle":                          # hamburgerler gelirken
+        return Pose(arms="hold", eyes="happy", mouth="laugh", look=look)
+    if state == "burger":
+        return _burger(t, look)
+    if state == "noel":
+        return _noel(t, look)
+    if state.startswith("cicekli"):                    # çiçeği alıp kokluyor
+        return Pose(arms="hold", eyes="happy", mouth="smile", prop="flower" + state[-1],
+                    dy=(t // 10) % 2, fx=_hearts(t))
+    if state in ("atL", "atR"):                         # çiçek fırlatıyor
+        return Pose(arms="kissL" if state == "atL" else "kissR", eyes="happy", mouth="laugh")
     eyes = "closed" if t % 50 in (0, 1) else "open"
     if state == "walk":
         return Pose(legs="walk1" if (t // 3) % 2 else "walk2", eyes=eyes, look=look)

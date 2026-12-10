@@ -23,9 +23,9 @@ DEFAULT_COLORS = {
 
 Pose = namedtuple(
     "Pose",
-    "dy eyes look mouth arms legs blush chair prop fx kx top door zoom",
+    "dy eyes look mouth arms legs blush chair prop fx kx top door zoom lie",
     defaults=(0, "open", (0, 0), "smile", "down", "stand", True, False, None, (), 0, "shirt",
-              None, 100),
+              None, 100, False),
 )
 
 # çıplak gövde (göğüs + karın kası), x=10'dan başlar
@@ -68,16 +68,62 @@ def shade(hex_color, f):
     return f"#{r:02x}{g:02x}{b:02x}"
 
 
-# kıyafetler: ad (menüde görünen), renk değişiklikleri; ayrıntılar _body / _hat içinde çizilir
+# kıyafetler: ad (menüde görünen), renk değişiklikleri, varsa sabit alt (pantolon/etek/sort);
+# ayrıntılar _body / _hat içinde çizilir
 OUTFITS = {
     "gunluk": {"ad": "Günlük", "renk": {}},
     "siyah": {"ad": "Siyah", "renk": {"gomlek": "#2b2b30", "pantolon": "#33363f"}},
     "takim": {"ad": "Takım", "renk": {"gomlek": "#25324f", "pantolon": "#25324f",
                                      "ayakkabi": "#40342e"}},
-    "pijama": {"ad": "Pijama", "renk": {"gomlek": "#7cb8f2", "pantolon": "#7cb8f2"}},
-    "forma": {"ad": "Forma", "renk": {"gomlek": "#f4f4f4", "pantolon": "#1e1e22"}},
-    "kislik": {"ad": "Kışlık", "renk": {"gomlek": "#2f6b4f", "pantolon": "#3a4466"}},
+    "pijama": {"ad": "Pijama", "renk": {"gomlek": "#7cb8f2", "pantolon": "#7cb8f2"},
+               "alt": "pantolon"},
+    "forma": {"ad": "Forma", "renk": {"gomlek": "#f4f4f4", "pantolon": "#1e1e22"},
+              "alt": "pantolon"},
+    "kislik": {"ad": "Kışlık", "renk": {"gomlek": "#2f6b4f", "pantolon": "#3a4466"},
+               "alt": "pantolon"},
+    "elbise": {"ad": "Elbise", "renk": {"gomlek": "#f783ac", "pantolon": "#f783ac"}, "alt": "etek"},
+    "salopet": {"ad": "Salopet", "renk": {"gomlek": "#f783ac", "pantolon": "#3b5a92"},
+                "alt": "sort"},
+    "noel": {"ad": "Noel", "renk": {"gomlek": "#d62828", "pantolon": "#d62828",
+                                   "ayakkabi": "#2b2b30"}, "alt": "pantolon"},
 }
+# config'te "kiyafetler" listesi yoksa menüde çıkanlar
+DEFAULT_OUTFITS = ["gunluk", "siyah", "takim", "pijama", "forma", "kislik", "noel"]
+FUR = "#f8f9fa"                                   # Noel kıyafetindeki beyaz kürk
+FEM_HAIR = ("uzun", "at_kuyrugu", "topuz")
+BOTTOMS = ("etek", "sort", "pantolon")
+CROP_OUTFITS = ("gunluk", "siyah")                # "crop" ayarı açıksa kısa kesilen üstler
+
+
+def outfit_style(cfg, outfit):
+    """Bir kıyafetin (renkleri, görünüşü): config'teki "kiyafet_ozel" ayarları dahil."""
+    special = (cfg.get("kiyafet_ozel") or {}).get(outfit) or {}
+    colors = {**(cfg.get("renkler") or {}), **OUTFITS[outfit]["renk"],
+              **(special.get("renk") or {})}
+    look = {**(cfg.get("gorunus") or {}), "kiyafet": outfit}
+    for k in ("crop", "puantiye"):
+        if k in special:
+            look[k] = special[k]
+    if special.get("alt") in BOTTOMS:
+        look["alt_ozel"] = special["alt"]
+    return colors, look
+
+
+def bottom_style(look):
+    """"etek", "sort" ya da "pantolon": önce kıyafete özel ayar, sonra kıyafetin sabiti,
+    sonra görünüşteki "alt" ayarı."""
+    if look.get("alt_ozel") in BOTTOMS:
+        return look["alt_ozel"]
+    forced = OUTFITS.get(look.get("kiyafet", "gunluk"), {}).get("alt")
+    if forced:
+        return forced
+    if look.get("alt") in BOTTOMS:
+        return look["alt"]
+    return "etek" if look.get("etek") else "pantolon"
+
+
+def has_crop(look):
+    return bool(look.get("crop")) and look.get("kiyafet", "gunluk") in CROP_OUTFITS
 
 
 def palette(colors):
@@ -87,9 +133,11 @@ def palette(colors):
         "H": c["sac"], "Hl": shade(c["sac"], 1.35), "Hd": shade(c["sac"], 0.7),
         "S": c["ten"], "Sd": shade(c["ten"], 0.85),
         "St": mix(c["ten"], c["sac"], 0.16), "Std": mix(c["ten"], c["sac"], 0.32),  # kirli sakal
-        "E": c["goz"], "B": "#f08a8a", "M": "#8a3a3a", "tongue": "#e8787a",
+        "E": c["goz"], "B": "#f08a8a", "M": c.get("dudak") or "#8a3a3a", "tongue": "#e8787a",
+        "L": c.get("bacak") or c["ten"], "Ld": shade(c.get("bacak") or c["ten"], 0.85),
+        "bow": c.get("fiyonk") or "#ff6b9a", "bowd": shade(c.get("fiyonk") or "#ff6b9a", 0.7),
         "T": c["gomlek"], "Td": shade(c["gomlek"], 0.8),
-        "P": c["pantolon"], "Pd": shade(c["pantolon"], 0.75),
+        "P": c["pantolon"], "Pd": shade(c["pantolon"], 0.75), "Pl": shade(c["pantolon"], 1.3),
         "F": c["ayakkabi"], "Fd": shade(c["ayakkabi"], 0.8),
         "C": c["koltuk"], "Cd": shade(c["koltuk"], 0.75), "Cl": shade(c["koltuk"], 1.25),
         "wood": "#6b4428", "pop": "#fff4c7", "popY": "#f6d55c", "red": "#e2483d",
@@ -154,8 +202,21 @@ class Grid:
 
 # ---------------------------------------------------------------- karakter
 
-def _legs(g, legs, p):
+SKIRT_DOTS = [(12, 31), (16, 32), (19, 31), (14, 33), (20, 33)]
+
+
+def _legs(g, legs, p, bottom="pantolon", dots=False, trim=None):
+    """trim: paçalara / etek ucuna şerit rengi (Noel'de beyaz kürk)."""
     P, Pd, F, Fd = p["P"], p["Pd"], p["F"], p["Fd"]
+    if legs.startswith("twerk"):
+        _twerk_legs(g, legs, p, bottom, dots)
+        return
+    if bottom == "etek":
+        _skirt_legs(g, legs, p, dots, trim)
+        return
+    if bottom == "sort":
+        _shorts_legs(g, legs, p)
+        return
     if legs == "sit":
         g.rect(11, 32, 20, 33, P)
         g.rect(10, 34, 21, 35, P)
@@ -181,6 +242,118 @@ def _legs(g, legs, p):
     g.rect(17 + sr, 32, 17 + sr, 35 - ra, Pd)
     g.rect(17 + sr, 36 - ra, 21 + sr, 37 - ra, F)
     g.rect(17 + sr, 37 - ra, 21 + sr, 37 - ra, Fd)
+    if trim:
+        g.rect(11 + sl, 35 - la, 14 + sl, 35 - la, trim)
+        g.rect(17 + sr, 35 - ra, 20 + sr, 35 - ra, trim)
+
+
+def _leg_offsets(legs):
+    """Yürürken kalkan bacak (la/ra) ve havada sallanırken yana kayma (sl/sr)."""
+    la = ra = sl = sr = 0
+    if legs == "walk1":
+        la = 1
+    elif legs == "walk2":
+        ra = 1
+    elif legs == "dangle1":
+        sl, sr = -1, 1
+    elif legs == "dangle2":
+        sl, sr = 1, -1
+    return la, ra, sl, sr
+
+
+def _bare_legs(g, p, la, ra, sl, sr):
+    """İnce çıplak bacaklar ve ayakkabılar (etek ve şort altı)."""
+    F, Fd, L, Ld = p["F"], p["Fd"], p["L"], p["Ld"]
+    g.rect(12 + sl, 33, 14 + sl, 35 - la, L)
+    g.rect(14 + sl, 33, 14 + sl, 35 - la, Ld)
+    g.rect(11 + sl, 36 - la, 14 + sl, 37 - la, F)
+    g.rect(11 + sl, 37 - la, 14 + sl, 37 - la, Fd)
+    g.rect(17 + sr, 33, 19 + sr, 35 - ra, L)
+    g.rect(17 + sr, 33, 17 + sr, 35 - ra, Ld)
+    g.rect(17 + sr, 36 - ra, 20 + sr, 37 - ra, F)
+    g.rect(17 + sr, 37 - ra, 20 + sr, 37 - ra, Fd)
+
+
+def _shorts_legs(g, legs, p):
+    """Kot şort: kıvrık açık renk paçalar, altında çıplak bacaklar."""
+    P, Pd, Pl, F, L = p["P"], p["Pd"], p["Pl"], p["F"], p["L"]
+    if legs == "sit":
+        g.rect(10, 32, 21, 33, P)
+        g.rect(10, 33, 21, 33, Pl)
+        g.rect(15, 32, 16, 33, Pd)
+        g.rect(11, 34, 13, 35, L)
+        g.rect(18, 34, 20, 35, L)
+        g.rect(10, 36, 13, 37, F)
+        g.rect(18, 36, 21, 37, F)
+        return
+    la, ra, sl, sr = _leg_offsets(legs)
+    g.rect(11, 29, 20, 31, P)
+    g.rect(11, 29, 20, 29, Pd)                          # bel
+    g.dot(15, 29, "#f0c419")                            # düğme
+    g.rect(15, 31, 16, 31, Pd)                          # ağ dikişi
+    g.rect(11 + sl, 32, 14 + sl, 32, Pl)                # kıvrık paçalar
+    g.rect(17 + sr, 32, 20 + sr, 32, Pl)
+    _bare_legs(g, p, la, ra, sl, sr)
+
+
+def _skirt_legs(g, legs, p, dots, trim=None):
+    """Etekli hâl: ince bacaklar (ten ya da çorap rengi) ve kloş etek."""
+    P, Pd, F, Fd, L, Ld = p["P"], p["Pd"], p["F"], p["Fd"], p["L"], p["Ld"]
+    if legs == "sit":
+        g.rect(10, 30, 21, 33, P)
+        g.rect(10, 33, 21, 33, trim or Pd)
+        g.rect(11, 34, 13, 35, L)
+        g.rect(18, 34, 20, 35, L)
+        g.rect(10, 36, 13, 37, F)
+        g.rect(18, 36, 21, 37, F)
+        if dots:
+            g.dots([(12, 31), (16, 32), (19, 31)], p["W"])
+        return
+    la, ra, sl, sr = _leg_offsets(legs)
+    _bare_legs(g, p, la, ra, sl, sr)
+    sway = 1 if legs == "walk1" else (-1 if legs == "walk2" else 0)
+    g.rect(11, 30, 20, 30, P)
+    g.rect(10, 31, 21, 32, P)
+    g.rect(9 + sway, 33, 22 + sway, 33, P)
+    g.rect(9 + sway, 33, 22 + sway, 33, trim or Pd)
+    g.dots([(13, 32), (18, 32)], Pd)                    # kıvrımlar
+    if dots:
+        g.dots(SKIRT_DOTS, p["W"])
+
+
+def _twerk_legs(g, legs, p, bottom, dots):
+    """Twerk (arkadan): dizler kırık, ayaklar açık ve yerinde; kalça sallanır.
+    legs = "twerk<hx+1><hy>": hx kalçanın yana (-1/0/1), hy aşağı (0/1) kayması."""
+    hx, hy = int(legs[5]) - 1, int(legs[6])
+    P, Pd, Pl, F, Fd = p["P"], p["Pd"], p["Pl"], p["F"], p["Fd"]
+    leg, leg_d = (P, Pd) if bottom == "pantolon" else (p["L"], p["Ld"])
+    y0 = 30 + hy                                        # kalçanın üst satırı
+    g.rect(9, y0 + 2, 11, 35, leg)                      # dışa açık, kırık dizler
+    g.rect(11, y0 + 2, 11, 35, leg_d)
+    g.rect(20, y0 + 2, 22, 35, leg)
+    g.rect(20, y0 + 2, 20, 35, leg_d)
+    g.rect(8, 36, 11, 37, F)
+    g.rect(8, 37, 11, 37, Fd)
+    g.rect(20, 36, 23, 37, F)
+    g.rect(20, 37, 23, 37, Fd)
+    g.rect(12, 28, 19, 31, p["S"])                      # bel: kalça inince boşluk kalmasın
+    x = hx
+    if bottom == "etek":
+        g.rect(11 + x, y0, 20 + x, y0, P)
+        g.rect(10 + x, y0 + 1, 21 + x, y0 + 2, P)
+        g.rect(9 + x, y0 + 3, 22 + x, y0 + 3, Pd)
+        g.dots([(13 + x, y0 + 2), (18 + x, y0 + 2)], Pd)
+        if dots:
+            g.dots([(12 + x, y0 + 1), (16 + x, y0 + 2), (19 + x, y0 + 1)], p["W"])
+        return
+    g.rect(10 + x, y0, 21 + x, y0 + 2, P)
+    g.rect(10 + x, y0, 21 + x, y0, Pd)                  # bel
+    g.rect(12 + x, y0 + 1, 13 + x, y0 + 1, Pd)          # arka cepler
+    g.rect(18 + x, y0 + 1, 19 + x, y0 + 1, Pd)
+    g.rect(15 + x, y0 + 2, 16 + x, y0 + 2, Pd)          # dikiş
+    if bottom == "sort":
+        g.rect(9 + x, y0 + 3, 13 + x, y0 + 3, Pl)       # kıvrık paçalar
+        g.rect(18 + x, y0 + 3, 22 + x, y0 + 3, Pl)
 
 
 def _body(g, d, p, look, top="shirt"):
@@ -190,8 +363,13 @@ def _body(g, d, p, look, top="shirt"):
         g.pattern(10, 21 + d, BARE_TORSO, {"S": p["S"], "d": p["Sd"]})
         return
     g.rect(12, 21 + d, 19, 21 + d, T)
-    g.rect(11, 22 + d, 20, 29 + d, T)
-    g.rect(11, 29 + d, 20, 29 + d, Td)
+    if has_crop(look):                                  # kısa üst, bel açık
+        g.rect(11, 22 + d, 20, 26 + d, T)
+        g.rect(11, 26 + d, 20, 26 + d, Td)
+        g.rect(12, 27 + d, 19, 28 + d, p["S"])
+    else:
+        g.rect(11, 22 + d, 20, 29 + d, T)
+        g.rect(11, 29 + d, 20, 29 + d, Td)
     g.dots([(15, 21 + d), (16, 21 + d)], p["Sd"])      # yaka
     g.dots([(14, 21 + d), (17, 21 + d)], Td)
     outfit = look.get("kiyafet", "gunluk")
@@ -213,6 +391,24 @@ def _body(g, d, p, look, top="shirt"):
         for x in (13, 14, 17, 18):
             g.tint(x, 21 + d, x, 29 + d, "#1e1e22")
         g.dots([(14, 21 + d), (17, 21 + d)], "#1e1e22")
+    elif outfit == "elbise" and look.get("puantiye", True):   # puantiyeli elbise, beyaz yaka
+        g.dots([(13, 24 + d), (18, 23 + d), (15, 26 + d), (12, 28 + d), (19, 27 + d)], p["W"])
+        g.dots([(14, 21 + d), (17, 21 + d)], p["W"])
+    elif outfit == "salopet":                           # tişört üstüne kot salopet
+        P, Pd = p["P"], p["Pd"]
+        g.rect(13, 24 + d, 18, 29 + d, P)
+        g.rect(12, 21 + d, 12, 24 + d, P)               # askılar
+        g.rect(19, 21 + d, 19, 24 + d, P)
+        g.dots([(13, 24 + d), (18, 24 + d)], "#f0c419")  # düğmeler
+        g.rect(14, 26 + d, 17, 26 + d, Pd)              # cep
+        g.dots([(14, 27 + d), (17, 27 + d)], Pd)
+    elif outfit == "noel":                              # kürklü yaka, ön şerit, kemer, etek ucu
+        g.rect(12, 21 + d, 19, 21 + d, FUR)
+        g.rect(15, 22 + d, 16, 29 + d, FUR)
+        g.rect(11, 26 + d, 20, 26 + d, "#2b2b30")
+        g.rect(14, 26 + d, 17, 26 + d, "#f0c419")      # toka
+        g.rect(15, 26 + d, 16, 26 + d, "#2b2b30")
+        g.rect(11, 29 + d, 20, 29 + d, FUR)
     elif outfit == "kislik":                            # kazak deseni + kırmızı atkı
         for x in range(11, 21):
             g.dot(x, 25 + (x % 2) + d, "#f1f3f5")
@@ -228,7 +424,9 @@ def _body(g, d, p, look, top="shirt"):
 
 def _head(g, d, pose, p, look):
     S, Sd, H, Hl, Hd, E = p["S"], p["Sd"], p["H"], p["Hl"], p["Hd"], p["E"]
-    long_hair = look.get("sac_stili") == "uzun"
+    hair = look.get("sac_stili", "kisa")
+    fem = hair in FEM_HAIR
+    long_hair = hair == "uzun"
     # yüz ve kulaklar
     g.rect(10, 6 + d, 21, 18 + d, S)
     g.rect(9, 9 + d, 22, 17 + d, S)
@@ -238,27 +436,62 @@ def _head(g, d, pose, p, look):
     g.dot(8, 14 + d, Sd)
     g.dot(23, 14 + d, Sd)
     # saç
-    g.dots([(16, 1 + d), (17, 0 + d)], H)              # tepedeki tutam
-    g.rect(11, 2 + d, 20, 2 + d, H)
-    g.rect(9, 3 + d, 22, 4 + d, H)
-    g.rect(8, 5 + d, 23, 8 + d, H)
-    g.rect(8, 9 + d, 9, 12 + d, H)
-    g.rect(22, 9 + d, 23, 12 + d, H)
-    for x in range(10, 22):
-        if x % 3 != 0:
-            g.dot(x, 9 + d, H)
-    g.rect(12, 3 + d, 15, 3 + d, Hl)
-    g.rect(10, 5 + d, 11, 5 + d, Hl)
-    g.rect(20, 7 + d, 23, 8 + d, Hd)
+    if hair == "topuz" and look.get("kiyafet") not in ("pijama", "kislik", "noel"):
+        g.rect(14, -3 + d, 17, -3 + d, H)               # tepede topuz
+        g.rect(13, -2 + d, 18, 0 + d, H)
+        g.rect(14, -2 + d, 15, -2 + d, Hl)
+        g.rect(13, 0 + d, 18, 0 + d, Hd)
+    if fem:
+        g.rect(13, 1 + d, 18, 1 + d, H)                 # yuvarlak tepe
+    else:
+        g.dots([(16, 1 + d), (17, 0 + d)], H)          # tepedeki tutam
+    if fem and look.get("kakul") is False:              # kakülsüz, ortadan ayrık: alın açık
+        g.rect(11, 2 + d, 20, 2 + d, H)
+        g.rect(9, 3 + d, 22, 4 + d, H)
+        g.rect(8, 5 + d, 23, 7 + d, H)
+        g.rect(8, 8 + d, 13, 8 + d, H)
+        g.rect(18, 8 + d, 23, 8 + d, H)
+        g.rect(8, 9 + d, 11, 9 + d, H)
+        g.rect(20, 9 + d, 23, 9 + d, H)
+        g.rect(8, 10 + d, 10, 12 + d, H)
+        g.rect(21, 10 + d, 23, 12 + d, H)
+        g.rect(15, 2 + d, 16, 6 + d, Hd)                # ayrım çizgisi
+        g.rect(11, 3 + d, 13, 3 + d, Hl)
+        g.rect(18, 3 + d, 20, 3 + d, Hl)
+        g.rect(21, 7 + d, 23, 9 + d, Hd)
+    else:
+        g.rect(11, 2 + d, 20, 2 + d, H)
+        g.rect(9, 3 + d, 22, 4 + d, H)
+        g.rect(8, 5 + d, 23, 8 + d, H)
+        g.rect(8, 9 + d, 9, 12 + d, H)
+        g.rect(22, 9 + d, 23, 12 + d, H)
+        if fem:                                         # yana taranmış kakül
+            g.rect(10, 9 + d, 21, 9 + d, H)
+            g.rect(10, 10 + d, 15, 10 + d, H)
+            g.rect(10, 11 + d, 11, 11 + d, H)
+            g.dot(21, 10 + d, H)
+            g.rect(12, 9 + d, 14, 9 + d, Hl)
+        else:
+            for x in range(10, 22):
+                if x % 3 != 0:
+                    g.dot(x, 9 + d, H)
+        g.rect(12, 3 + d, 15, 3 + d, Hl)
+        g.rect(10, 5 + d, 11, 5 + d, Hl)
+        g.rect(20, 7 + d, 23, 8 + d, Hd)
     if long_hair:
-        g.rect(8, 9 + d, 9, 21 + d, H)
-        g.rect(22, 9 + d, 23, 21 + d, H)
-        g.rect(22, 9 + d, 22, 21 + d, Hd)
+        g.rect(8, 9 + d, 9, 23 + d, H)
+        g.rect(22, 9 + d, 23, 23 + d, H)
+        g.rect(22, 13 + d, 22, 23 + d, Hd)
+        g.dots([(8, 24 + d), (23, 24 + d)], H)
     if pose.eyes == "back":                             # arkadan görünüş: yüz yok, ense
         g.rect(9, 6 + d, 22, 17 + d, H)
         g.rect(12, 10 + d, 19, 10 + d, Hd)
         if long_hair:
-            g.rect(8, 9 + d, 23, 22 + d, H)
+            g.rect(8, 9 + d, 23, 24 + d, H)
+        elif hair == "at_kuyrugu":                      # at kuyruğu arkadan ortada sarkar
+            g.rect(14, 8 + d, 17, 22 + d, H)
+            g.rect(17, 9 + d, 17, 22 + d, Hd)
+            g.rect(14, 6 + d, 17, 7 + d, p["bow"])
         return
     if look.get("sakal"):
         g.rect(9, 15 + d, 9, 17 + d, H)
@@ -283,12 +516,17 @@ def _head(g, d, pose, p, look):
         eyes = pose.eyes
         if eyes == "wink":                              # sol göz kırpık, sağ açık
             eyes = "happy" if ex < 16 else "open"
+        outer = ex - 1 if ex < 16 else ex + 2           # kirpiğin çıktığı dış köşe
         if eyes == "open":
             g.rect(ex, ey, ex + 1, ey + 2, E)
             g.dot(ex, ey, p["W"])
+            if look.get("kirpik"):
+                g.dot(outer, ey, E)
         elif eyes == "wide":
             g.rect(ex, ey - 1, ex + 1, ey + 2, E)
             g.dots([(ex, ey - 1), (ex, ey)], p["W"])
+            if look.get("kirpik"):
+                g.dot(outer, ey - 1, E)
         elif eyes == "happy":
             g.dots([(ex - 1, ey + 2), (ex, ey + 1), (ex + 1, ey + 1), (ex + 2, ey + 2)], E)
         elif eyes == "x":                               # sersemlemiş X göz
@@ -296,6 +534,8 @@ def _head(g, d, pose, p, look):
             g.dots([(x0, ey), (x0 + 2, ey), (x0 + 1, ey + 1), (x0, ey + 2), (x0 + 2, ey + 2)], E)
         else:  # closed
             g.rect(ex, ey + 2, ex + 1, ey + 2, E)
+            if look.get("kirpik"):
+                g.dot(outer, ey + 2, E)
     if look.get("gozluk"):
         K = p["K"]
         for bx in (10, 17):
@@ -406,6 +646,12 @@ def _arms(g, d, arms, p):
         colors = {"S": S, "d": Sd}
         g.pattern(2, 12 + d, rows, colors)
         g.pattern(21, 12 + d, [r[::-1] for r in rows], colors)
+    elif arms == "knees":                               # eller dizlerde (twerk)
+        for side in (0, 1):
+            mrect(side, 9, 22, 10, 24, T)
+            mrect(side, 10, 22, 10, 24, Td)
+            mrect(side, 8, 25, 9, 29, S)
+            mrect(side, 7, 30, 9, 31, S)
     elif arms == "grab":
         grab(0), grab(1)
     elif arms == "out":
@@ -445,6 +691,17 @@ def _hat(g, d, p, look):
         g.rect(23, 1 + d, 25, 3 + d, cap)
         g.rect(25, 3 + d, 26, 6 + d, cap)
         g.rect(25, 6 + d, 27, 8 + d, "#ffffff")         # ponpon
+    elif outfit == "noel":                              # Noel Baba şapkası
+        cap = "#d62828"
+        g.rect(11, 0 + d, 20, 0 + d, cap)
+        g.rect(9, 1 + d, 22, 4 + d, cap)
+        g.rect(12, 1 + d, 17, 1 + d, "#ff6b6b")
+        g.rect(8, 5 + d, 23, 6 + d, FUR)
+        g.rect(20, -1 + d, 22, 0 + d, cap)              # yana sarkan uç
+        g.rect(22, 0 + d, 24, 2 + d, cap)
+        g.rect(24, 2 + d, 25, 5 + d, cap)
+        g.rect(24, 5 + d, 27, 8 + d, FUR)               # ponpon
+        g.rect(26, 7 + d, 27, 8 + d, "#dee2e6")
     elif outfit == "kislik":
         beanie = "#e03131"
         g.rect(10, 0 + d, 21, 0 + d, beanie)
@@ -454,14 +711,28 @@ def _hat(g, d, p, look):
         g.rect(8, 5 + d, 23, 6 + d, white)
         g.rect(15, -2 + d, 16, -1 + d, "#ffffff")       # ponpon
         g.dots([(14, -1 + d), (17, -1 + d)], "#ffffff")
+    elif look.get("fiyonk"):                            # saçta fiyonk
+        bow = {"X": p["bow"], "k": p["bowd"]}
+        if look.get("sac_stili") == "at_kuyrugu":
+            g.pattern(21, 2 + d, ["XX.XX", "XXkXX", "XX.XX"], bow)
+        else:
+            g.pattern(17, 1 + d, ["XX.XX", "XXkXX", "XX.XX"], bow)
 
 
 def draw_character(pose, p, look):
     g = Grid(OX + pose.kx, OY)
     d = pose.dy
-    if look.get("sac_stili") == "uzun":
-        g.rect(7, 7 + d, 24, 24 + d, p["Hd"])          # arka saç
-    _legs(g, pose.legs, p)
+    hair = look.get("sac_stili")
+    if hair == "uzun":
+        g.rect(7, 7 + d, 24, 26 + d, p["Hd"])          # arka saç
+    elif hair == "at_kuyrugu" and pose.eyes != "back":  # yandan sarkan at kuyruğu
+        g.rect(22, 3 + d, 25, 6 + d, p["H"])
+        g.rect(24, 7 + d, 26, 17 + d, p["H"])
+        g.rect(26, 8 + d, 26, 17 + d, p["Hd"])
+        g.rect(25, 18 + d, 25, 19 + d, p["H"])
+    _legs(g, pose.legs, p, bottom_style(look),
+          look.get("kiyafet") == "elbise" and look.get("puantiye", True),
+          FUR if look.get("kiyafet") == "noel" else None)
     if pose.eyes == "back" or pose.arms in ("heart", "bow"):
         look = {**look, "gomlekte_kalp": False}
     _body(g, d, p, look, pose.top)

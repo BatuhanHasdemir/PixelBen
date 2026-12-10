@@ -1,0 +1,3 @@
+# baglanti.oda gizli kalsin: git bu dosyalari kaydederken oda kodunu bosaltir (filtre .git/config icinde)
+config.json filter=odagizle
+sevgili/config.json filter=odagizle

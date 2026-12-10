@@ -53,6 +53,7 @@ class RadialMenu:
         self.small_font = tkfont.Font(family="Segoe UI", size=6, weight="bold")
         self.win.withdraw()
         self.items, self.visible, self.anim = [], False, None
+        self.pet = None                  # menünün açıldığı karakterin penceresi
         self.hover, self.job, self.idle_job = -1, None, None
         self.cv.bind("<Motion>", self.on_motion)
         self.cv.bind("<Button-1>", self.on_click)
@@ -130,7 +131,7 @@ class RadialMenu:
             wx, wy = self.win.winfo_rootx(), self.win.winfo_rooty()
             on_item = any((px - wx - it["pos"][0]) ** 2 + (py - wy - it["pos"][1]) ** 2
                           <= it["r"] ** 2 for it in self.items)
-            r = self.root
+            r = self.pet if self.pet is not None and self.pet.winfo_exists() else self.root
             on_pet = (r.winfo_rootx() <= px < r.winfo_rootx() + r.winfo_width()
                       and r.winfo_rooty() <= py < r.winfo_rooty() + r.winfo_height())
             if not on_item and not on_pet:

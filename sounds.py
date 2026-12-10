@@ -132,6 +132,54 @@ def _dance():
     return _melody(notes, 0.1, 0.07, 4.0)
 
 
+def _kick():
+    n, out, ph = int(RATE * 0.16), [], 0.0
+    for i in range(n):
+        t = i / RATE
+        ph += (140 - 90 * t / 0.16) / RATE
+        out.append(0.4 * math.sin(2 * math.pi * ph) * math.exp(-22 * t))
+    return out
+
+
+def _twerk_beat():
+    """Twerk için bas davullu ritim (~4 sn): güm . tıs . güm güm tıs ."""
+    step, kick, hat = 0.12, _kick(), _noise(0.03, 0.07, 150)
+    bass = [131, 131, 156, 117]                          # her ölçüde değişen bas notası
+    tracks = []
+    for i in range(32):
+        at = [0.0] * int(RATE * step * i)
+        k = i % 8
+        if k in (0, 4, 5):
+            tracks.append(at + kick)
+        if k in (0, 4):
+            tracks.append(at + _note(bass[i // 8 % 4], 0.2, 0.05, decay=8))
+        if k in (2, 6):
+            tracks.append(at + hat)
+    return _mix(*tracks)
+
+
+def _crack():
+    """Yumurta çatlaması: üç kısa çıtırtı."""
+    out = [0.0] * int(RATE * 0.2)
+    for start, amp in ((0.0, 0.4), (0.06, 0.3), (0.13, 0.45)):
+        for i, s in enumerate(_noise(0.025, amp, 140)):
+            out[int(RATE * start) + i] += s
+    return out
+
+
+def _fart():
+    """Tır: titreyen, alçalan pırrrt sesi (~0.9 sn)."""
+    rnd, out, ph = random.Random(7), [], 0.0
+    n = int(RATE * 0.9)
+    for i in range(n):
+        t = i / RATE
+        f = 95 - 40 * t + 12 * math.sin(2 * math.pi * 7 * t) + rnd.uniform(-6, 6)
+        ph += f / RATE
+        flutter = 0.55 + 0.45 * _square(t * (34 - 14 * t))   # "pır pır pır"
+        out.append(0.2 * _saw(ph) * flutter * _env(i, n, 0.02, 0.25))
+    return out
+
+
 def _sine_note(freq, dur, amp):
     n = int(RATE * dur)
     return [amp * math.sin(2 * math.pi * freq * i / RATE) * math.exp(-5 * i / RATE)
@@ -152,6 +200,29 @@ def _talk(seed):
     return out
 
 
+def _bell(freq, dur, amp):
+    """Çan: temel ses + iki üst ton, yavaş sönümlenir."""
+    n = int(RATE * dur)
+    w = 2 * math.pi * freq / RATE
+    return [amp * (math.sin(w * i) + 0.4 * math.sin(2 * w * i) + 0.15 * math.sin(3.01 * w * i))
+            * math.exp(-6 * i / RATE) * _env(i, n, 0.003, 0.08) for i in range(n)]
+
+
+def _jingle():
+    """Noel: 'Jingle Bells' nakaratı çan sesiyle, her vuruşta zil şıkırtısı (~4.8 sn)."""
+    step = 0.15
+    notes = [(E5, 1), (E5, 1), (E5, 2), (E5, 1), (E5, 1), (E5, 2), (E5, 1), (G5, 1), (C5, 1.5),
+             (D5, 0.5), (E5, 4), (F5, 1), (F5, 1), (F5, 1.5), (F5, 0.5), (F5, 1), (E5, 1),
+             (E5, 1), (E5, 0.5), (E5, 0.5), (G5, 1), (G5, 1), (F5, 1), (D5, 1), (C5, 4)]
+    tracks, at = [], 0.0
+    for f, beats in notes:
+        tracks.append([0.0] * int(RATE * at) + _bell(f, min(0.9, step * beats + 0.3), 0.06))
+        at += step * beats
+    for k in range(int(at / step)):                       # zil şıkırtısı
+        tracks.append([0.0] * int(RATE * step * k) + _noise(0.05, 0.05, 90))
+    return _mix(*tracks)
+
+
 GENERATORS = {
     "viz": lambda: _buzz(1.2),
     "vizdans": lambda: _buzz(6.5, gate=(0.3, 0.15)),
@@ -164,7 +235,16 @@ GENERATORS = {
     "yirtil": _rip,
     "tada": lambda: _melody([(C5, 1), (E5, 1), (G5, 1), (C6, 4)], 0.09, 0.1, 3.0),
     "dans": _dance,
+    "twerk": _twerk_beat,
+    "osur": _fart,
     "cin": _chime,
+    "cak": lambda: _mix(_noise(0.07, 0.45, 55), _sweep(1400, 700, 0.09, 0.12)),
+    "dusus": lambda: _sweep(1500, 260, 0.9, 0.16, curve=0.8),
+    "catla": _crack,
+    "agac": lambda: _sweep(180, 820, 0.7, 0.13, curve=0.6),       # ağaç yerden çıkar
+    "agac_in": lambda: _sweep(820, 180, 0.7, 0.11, curve=1.6),    # ağaç yere batar
+    "noel": _jingle,
+    "isir": lambda: _mix(_noise(0.07, 0.35, 45), _sweep(260, 160, 0.07, 0.14)),
     "konus0": lambda: _talk(1),
     "konus1": lambda: _talk(2),
     "konus2": lambda: _talk(3),
@@ -186,6 +266,7 @@ def _write(path, samples):
 class Sounds:
     def __init__(self, enabled=True):
         self.enabled = enabled
+        self.muted = False          # aynı bilgisayardaki öbür program çalarken geçici susturma
         if winsound:
             threading.Thread(target=self._prepare, daemon=True).start()
 
@@ -199,8 +280,9 @@ class Sounds:
         except OSError:
             pass
 
-    def play(self, name):
-        if not (self.enabled and winsound):
+    def play(self, name, loop=False):
+        """loop=True: stop() çağrılana kadar tekrar eder (uzun danslar için)."""
+        if not (self.enabled and winsound) or self.muted:
             return
         if name == "konus":
             name = f"konus{random.randrange(3)}"
@@ -208,7 +290,7 @@ class Sounds:
         if os.path.exists(path):
             try:
                 winsound.PlaySound(path, winsound.SND_FILENAME | winsound.SND_ASYNC
-                                   | winsound.SND_NODEFAULT)
+                                   | winsound.SND_NODEFAULT | (winsound.SND_LOOP if loop else 0))
             except RuntimeError:
                 pass
 

@@ -82,6 +82,12 @@ class Bubble:
             self.root.after_cancel(self.job)
         self.job = self.root.after(ms, self.hide)
 
+    def marquee_ticks(self, text, tick_ms):
+        """Kayan yazının balondan bir kez baştan sona geçmesi için gereken tick sayısı."""
+        width = self.font.measure(text + "   ♪   ") + 190 * self.dpi
+        speed = max(1, round(2 * self.dpi)) * tick_ms / SCROLL_MS     # tick başına piksel
+        return int(width / speed) + 1
+
     def _step_scroll(self):
         tid, unit_w, pad = self.scroll
         self.cv.move(tid, -max(1, round(2 * self.dpi)), 0)
@@ -109,3 +115,11 @@ class Bubble:
         self._stop_scroll()
         self.visible = False
         self.win.withdraw()
+
+    def destroy(self):
+        if self.job:
+            self.root.after_cancel(self.job)
+            self.job = None
+        self._stop_scroll()
+        self.visible = False
+        self.win.destroy()
