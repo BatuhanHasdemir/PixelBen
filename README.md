@@ -73,7 +73,7 @@ Kendi bilgisayarında denerken `PixelBen.exe --deneme` ile aç. Bu şekilde aç�
   - Gezin (aç/kapa): kendi kendine biraz dolaşır
   - Boyut: Küçük → Orta → Büyük
   - Ses (aç/kapa): kısa, kısık 8-bit sesler. Konuşma bip'leri, arı vızıltısı, VİİİİİİK, yumruk, tişört yırtılması, kapı gıcırtısı, dans melodisi gibi.
-  - Kapat: "Seni seviyorum!" deyip kapanır. Masaüstündeki kısayolla tekrar açılır.
+  - Kapat: menüsünü açtığın karakterin programını kapatır; karakter "Seni seviyorum!" deyip gider. Masaüstündeki kısayolla tekrar açılır. İki program aynı bilgisayarda açıksa onun karakterinde Kapat'a basınca PixelSevgilim kapanır (o vedalaşıp kapıdan çıkar), Pixel Ben kalır; Pixel Ben'de basınca Pixel Ben kapanır, o olduğu yerde kalır. Başka bilgisayardaki karakter buradan kapatılamaz, onun menüsünde Kapat çıkmaz.
 - Spora git: arkasında bir kapı açılır, "10 dk sonra gelicem" der ve kapıdan girip kaybolur. 10 dakika sonra aynı kapıdan geri çıkar. Kısayola çift tıklanırsa hemen döner.
   Onun karakterinde bunun yerine **Yumurta** var: kollarını kaldırıp "Ben yumurtayım!" der, yumurtaya dönüşüp sallanır ve ekranın altından düşüp kaybolur. 10 dakika sonra ekranın tepesinden yumurta olarak düşer, yerde sekip sallanır, kabuğu çatlatıp içinden çıkar. Kısayola çift tıklanırsa hemen döner. İki ekranda da görünür.
 
@@ -104,7 +104,7 @@ Açık olan ayarlar beyaz halkayla gösterilir. Menü boş bir yere tıklayınca
 
 Onun karakteri `sevgili\config.json` dosyasında; aynı ayarlar geçerli (açık kahve kakülsüz uzun saç; kıyafetleri sarı crop + kot şort, düz lacivert elbise, pembe tişört + kot salopet, siyah üst + etek, Beşiktaş forması, lacivert kışlık, kürklü kırmızı Noel elbisesi; dansta çekirge şarkısı; menüsünde Twerk, Çiçek ve Yumurta; sözleri Ballıko, MUNNUK...). Karşı ekranda da onun config'indeki görünüş ve sözler kullanılır (bağlanınca karşıya gönderilir).
 
-`config.json` exe'nin yanında durduğu sürece exe'yi yeniden derlemek gerekmez. Değiştirip programı kapatıp açman yeterli. Görünüşü denerken `python onizleme.py` komutu tüm pozları `onizleme.png` dosyasına çizer; `python onizleme.py sevgili\config.json` onunkini `sevgili\onizleme.png`'ye çizer. İkisini aynı bilgisayarda birlikte açmak için: `python main.py --deneme` ve `python main.py --deneme --config sevgili\config.json`. İki program aynı bilgisayarda açıksa ekranda yine bir sen, bir o olur: biri (kimliği küçük olan) iki karakteri birden çizer, öbürü görünmeden arka planda çalışır ve yaptıklarını ona iletir. "İkimiz" menüsü de bu durumda çalışır. Sesler, iki karakteri çizen programın Ses ayarına göre çalar. O program kapanırsa öbürü kendi karakterini kapıdan geri getirir.
+`config.json` exe'nin yanında durduğu sürece exe'yi yeniden derlemek gerekmez. Değiştirip programı kapatıp açman yeterli. Görünüşü denerken `python onizleme.py` komutu tüm pozları `onizleme.png` dosyasına çizer; `python onizleme.py sevgili\config.json` onunkini `sevgili\onizleme.png`'ye çizer. İkisini aynı bilgisayarda birlikte açmak için: `python main.py --deneme` ve `python main.py --deneme --config sevgili\config.json`. İki program aynı bilgisayarda açıksa ekranda yine bir sen, bir o olur: biri (kimliği küçük olan) iki karakteri birden çizer, öbürü görünmeden arka planda çalışır ve yaptıklarını ona iletir. "İkimiz" menüsü de bu durumda çalışır. Sesler, iki karakteri çizen programın Ses ayarına göre çalar. O program Kapat ile kapanırsa öbürü kendi karakterini olduğu yerde hemen çizmeye başlar; beklenmedik şekilde kapanırsa karakteri kapıdan geri gelir.
 
 ## Yeniden derleme
 

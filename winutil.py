@@ -75,6 +75,39 @@ class ShowSignal:
             k32.CloseHandle(h)
 
 
+class NamedSignal:
+    """Aynı bilgisayardaki öbür programa isimle haber vermek için Windows olayı. Yalnız bu
+    bilgisayarda açık programlar tetikleyebilir; internetten gelen bir mesaj tetikleyemez."""
+
+    def __init__(self, name):
+        self.h = None
+        if not IS_WIN:
+            return
+        self.k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        self.k32.CreateEventW.restype = wintypes.HANDLE
+        self.k32.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+        self.h = self.k32.CreateEventW(None, False, False, name)   # kendiliğinden sıfırlanır
+
+    def triggered(self):
+        return bool(self.h) and self.k32.WaitForSingleObject(self.h, 0) == 0
+
+    @staticmethod
+    def send(name):
+        """O isimle bekleyen program varsa haber verir ve True döner."""
+        if not IS_WIN:
+            return False
+        k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        k32.OpenEventW.restype = wintypes.HANDLE
+        k32.SetEvent.argtypes = [wintypes.HANDLE]
+        k32.CloseHandle.argtypes = [wintypes.HANDLE]
+        h = k32.OpenEventW(0x0002, False, name)                   # EVENT_MODIFY_STATE
+        if not h:
+            return False
+        k32.SetEvent(h)
+        k32.CloseHandle(h)
+        return True
+
+
 def work_area(x, y, root):
     """(x, y) noktasının bulunduğu monitörün görev çubuğu hariç alanı."""
     try:

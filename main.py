@@ -15,6 +15,7 @@ import random
 import re
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import tkinter as tk
@@ -35,7 +36,7 @@ from scenes import (BURGER_BITE, BURGER_BITES, BURGER_FRAMES, EGG_CRACK, EGG_DRO
 from sounds import Sounds
 from sprites import (BOTTOMS, DEFAULT_OUTFITS, FOOT_ROW, H, OUTFITS, OX, OY, W, outfit_style,
                      palette)
-from winutil import (ShowSignal, already_running, create_shortcut, desktop_dir,
+from winutil import (NamedSignal, ShowSignal, already_running, create_shortcut, desktop_dir,
                      enable_dpi_awareness, force_topmost, make_tool_window, set_startup,
                      work_area)
 
@@ -70,6 +71,11 @@ HEX = re.compile(r"^#[0-9a-fA-F]{6}$")
 # karakteri birden çizer, öbürü görünmeden çalışır (yoksa ekranda iki kız, iki erkek olur)
 MACHINE = hashlib.sha256(("PixelBen|" + (os.environ.get("COMPUTERNAME") or "")
                           + "|" + (os.environ.get("USERNAME") or "")).encode()).hexdigest()[:12]
+
+
+def handover_path(owner):
+    """Devir bilgisinin (karakterin ekrandaki yeri) bırakıldığı geçici dosya."""
+    return os.path.join(tempfile.gettempdir(), f"PixelPet_devral_{owner}.json")
 
 
 def base_dir():
@@ -187,6 +193,7 @@ class Character:
         self.hidden = False
         self.ghost = False                       # çalışır ama hiç görünmez (öbür program çiziyor)
         self.locked = False                      # Noel sahnesi sürüyor: hiçbir şey bölemez
+        self.pc = MACHINE if local else None     # programı hangi bilgisayarda (varlık bilgisinden)
         self.bees = 0                            # arıların kalan süresi (tick)
         self.flies = 0                           # kelebeklerin kalan süresi (tick)
         self.return_job = None
@@ -896,6 +903,11 @@ class App:
         self.partner = None                     # karşı bilgisayardan gelen karakter
         self.dormant = False                    # aynı bilgisayardaki öbür program ikimizi çiziyor
         self.revealed = False
+        # aynı bilgisayardaki öbür programdan gelen haberler: "kapan" ve "karakterini sen çiz"
+        self.close_signal = NamedSignal(f"PixelPet_kapat_{self.my_id}")
+        self.handover_signal = NamedSignal(f"PixelPet_devral_{self.my_id}")
+        self.retired = set()                    # kapanırken karakterimi bana devreden program
+        self.quitting = False
         self.leaving = []                       # kapıdan çıkıp gitmekte olanlar
         self.noel = None                        # süren Noel sahnesi
         self.partner_lost_at = None
@@ -928,7 +940,7 @@ class App:
             self.me.show()
         self.root.after(900, self.greet)
 
-    def set_dormant(self, on):
+    def set_dormant(self, on, door=True):
         """Aynı bilgisayardaki öbür program iki karakteri de çiziyorsa bu program görünmeden
         çalışır: karakteri ve sesleri gizlenir, yaptıkları öbür programda görünür."""
         if on == self.dormant:
@@ -952,8 +964,11 @@ class App:
             return
         self.sounds.muted = False
         me.ghost = False
-        if self.revealed and not me.hidden:     # çizen program kapandı: kapıdan geri gelir
-            me.arrive(me.x)
+        if self.revealed and not me.hidden:
+            if door:                            # çizen program kapandı: kapıdan geri gelir
+                me.arrive(me.x)
+            else:                               # devraldı: olduğu yerde hemen görünür
+                me.show()
 
     # ------------------------------------------------------------ ayarlar
     def load_settings(self):
@@ -1052,6 +1067,9 @@ class App:
             self.drop_partner()
 
     def on_peers(self, peers):
+        # karakterimi bana devredip kapanan program: odadan düşene kadar yok say
+        self.retired &= set(peers)
+        peers = {k: v for k, v in peers.items() if k not in self.retired}
         # aynı bilgisayarda öbür program da açıksa kimliği küçük olan ikimizi birden çizer;
         # öbürü görünmeden çalışır (ekranda çift karakter olmasın, İkimiz menüsü de çalışsın)
         if any(v.get("pc") == MACHINE and k < self.my_id for k, v in peers.items()):
@@ -1065,6 +1083,7 @@ class App:
         p = self.partner
         if p and p.owner in peers:
             self.partner_lost_at = None
+            p.pc = peers[p.owner].get("pc")
             outfit = peers[p.owner].get("outfit")
             if outfit in OUTFITS and outfit != p.outfit and not p.locked:
                 old, p.outfit = p.outfit, outfit
@@ -1083,6 +1102,7 @@ class App:
     def add_partner(self, pid, info):
         p = Character(self, clean_profile(info.get("cfg")), pid, local=False,
                       outfit=info.get("outfit"))
+        p.pc = info.get("pc")
         self.partner = p
         me = self.me
         left, _, right, _ = me.area()
@@ -1401,8 +1421,14 @@ class App:
         ]
         if self.room_code():
             items.append((0, "☁", "Bağlantı", act(self.toggle_online), self.online, True))
-        items += [(0, "✕", "Kapat", self.quit, False),
-                  (1, "↩", "Geri", lambda: self.show_menu(c), False)]
+        # Kapat, menüsü açılan karakterin programını kapatır: kendi karakterinde bu programı,
+        # aynı bilgisayardaki öbür programın karakterinde onu. Başka bilgisayardaki karakter
+        # buradan kapatılamaz, onda Kapat çıkmaz.
+        if c is self.me:
+            items.append((0, "✕", "Kapat", self.quit, False))
+        elif c.pc == MACHINE:
+            items.append((0, "✕", "Kapat", lambda: self.close_other(c), False))
+        items.append((1, "↩", "Geri", lambda: self.show_menu(c), False))
         self.open_menu(c, items, animate)
 
     def show_outfit_menu(self, c):
@@ -1457,14 +1483,58 @@ class App:
 
     def quit(self):
         """'Seni seviyorum!' deyip kapanır."""
+        if self.quitting:
+            return
+        self.quitting = True
         me = self.me
         me.mode = None
         me.speak(me.words()[0])
-        if self.net and self.partner:
+        if self.net and (self.partner or self.dormant):   # uykudaysa vedayı çizen gösterir
             self.net.send({"c": me.owner, "a": "bye", "k": {}})
         self.root.after(1500, self.shutdown)
 
+    def close_other(self, c):
+        """Aynı bilgisayardaki öbür programın karakterinde Kapat: o program vedalaşıp kapanır
+        (karakteri kapıdan çıkar), bu program açık kalır."""
+        self.menu.close()
+        NamedSignal.send(f"PixelPet_kapat_{c.owner}")
+
+    def hand_over(self):
+        """Aynı bilgisayardaki öbür programın karakterini ben çiziyorsam, kapanırken ona
+        devrederim: kapıdan gidip gelmeden, tam benim çizdiğim yerde kendisi çizer."""
+        p = self.partner
+        if not (p and p.alive and p.pc == MACHINE and not p.hidden):
+            return
+        try:
+            with open(handover_path(p.owner), "w", encoding="utf-8") as f:
+                json.dump({"from": self.my_id, "cx": p.center_x()}, f)
+        except OSError:
+            return
+        if NamedSignal.send(f"PixelPet_devral_{p.owner}"):
+            p.bubble.hide()
+            p.win.withdraw()
+
+    def take_over(self):
+        """Çizen program kapanırken karakterimi bana devretti."""
+        try:
+            with open(handover_path(self.my_id), encoding="utf-8") as f:
+                data = json.load(f)
+            os.remove(handover_path(self.my_id))
+        except (OSError, ValueError):
+            return
+        cx, host = data.get("cx"), data.get("from")
+        if not self.dormant or not isinstance(cx, (int, float)) or not isinstance(host, str):
+            return                              # zaten uyandıysa kapıdan geliyordur
+        self.retired.add(host)
+        me = self.me
+        if me.state in ("walk", "fall", "drag"):
+            me.set_state("idle")
+        me.x = cx - me.w / 2
+        me.keep_inside()
+        self.set_dormant(False, door=False)
+
     def shutdown(self):
+        self.hand_over()
         if self.net:
             self.net.close()                    # karşı tarafa "gittim" der
         self.root.destroy()
@@ -1486,6 +1556,8 @@ class App:
 
     def check_signal(self):
         """Exe'ye tekrar çift tıklanınca: spordaysa hemen dönsün, değilse kendini göstersin."""
+        if self.close_signal.triggered():       # aynı bilgisayardaki öbür programdan "kapan"
+            self.quit()
         if self.signal.triggered():
             me = self.me
             if me.state == "away":
@@ -1508,6 +1580,8 @@ class App:
     def tick(self):
         try:
             self.poll_net()
+            if self.handover_signal.triggered():
+                self.take_over()
             if self.noel:
                 self.noel_tick()
             for c in self.chars():
