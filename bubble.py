@@ -111,7 +111,9 @@ class Bubble:
         self.win.geometry(f"{w}x{h}+{x}+{y}")
 
     def hide(self):
-        self.job = None
+        if self.job:                   # elle gizlendiyse bekleyen zamanlayıcı da iptal
+            self.root.after_cancel(self.job)   # (yoksa pencere kapandıktan sonra çalışırdı)
+            self.job = None
         self._stop_scroll()
         self.visible = False
         self.win.withdraw()

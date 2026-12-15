@@ -29,6 +29,7 @@ BROKERS = [
     ("broker.emqx.io", ((1883, False), (8883, True))),
 ]
 KEEPALIVE = 30            # sn; kopan bağlantı ~45 sn içinde fark edilir
+READY_TIMEOUT = 10        # sn; bağlanıp da mesajlarımızı iletmeyen sunucuya yeniden bağlanılır
 _SENTINEL = object()
 
 
@@ -99,20 +100,25 @@ class _Conn(threading.Thread):
         self.link, self.index, self.host, self.ports = link, index, host, ports
         self.out = queue.Queue()
         self.connected = False
+        self.ready = False                            # kendi varlık mesajımız geri geldi
+        self.ready_at = 0.0
+        self.failed = False                           # son bağlanma denemesi başarısız
 
     def run(self):
         delay = 2
         while not self.link.closing.is_set():
             sock = self._connect()
+            self.failed = sock is None
             if sock:
-                delay = 2
                 try:
                     if self._loop(sock):
                         return                       # düzgün kapandı
                 except (OSError, ValueError, IndexError):
                     pass
                 finally:
-                    self.connected = False
+                    if self.ready:
+                        delay = 2                    # çalışan bağlantıydı: çabuk yeniden dene
+                    self.connected = self.ready = False
                     self.link.inbox.put(("lost", self.index, None))
                     try:
                         sock.close()
@@ -167,6 +173,7 @@ class _Conn(threading.Thread):
         if link.presence_packet:
             self._send(sock, link.presence_packet)
         last_tx = last_rx = time.monotonic()
+        waiting = last_tx if link.presence_packet else None   # varlığımız gönderildi, dönüşü bekleniyor
         buf = b""
         while True:
             while True:                               # bekleyen gönderimler
@@ -189,6 +196,12 @@ class _Conn(threading.Thread):
                 last_tx = now
             if now - last_rx > KEEPALIVE * 1.5 + 5:
                 raise OSError("sunucu yanıt vermiyor")
+            if not self.ready:
+                if waiting is None:
+                    waiting = now if link.presence_packet else None
+                elif now - waiting > READY_TIMEOUT:
+                    # bağlantıyı kabul etti, ping'e de yanıt veriyor ama mesaj iletmiyor
+                    raise OSError("sunucu mesajları iletmiyor")
             try:
                 data = sock.recv(65536)
             except (socket.timeout, ssl.SSLWantReadError):
@@ -229,9 +242,18 @@ class _Conn(threading.Thread):
         tlen = int.from_bytes(body[:2], "big")
         topic = body[2:2 + tlen].decode("utf-8", "replace")
         pos = 2 + tlen + (2 if (header >> 1) & 3 else 0)
-        msg = self.link.crypto.open(body[pos:])
-        if msg is not None:
-            self.link.inbox.put(("msg", self.index, (topic, msg)))
+        link = self.link
+        msg = link.crypto.open(body[pos:])
+        if msg is None:
+            return
+        if topic == link.presence_topic:
+            # kendi güncel varlık mesajımız geri geldi: bu sunucu aboneliğimizi kurdu ve
+            # mesajları gerçekten iletiyor (odadakilerin saklı mesajları da bununla gelir)
+            if msg.get("b") == link.boot and not self.ready:
+                self.ready_at = time.monotonic()
+                self.ready = True
+            return
+        link.inbox.put(("msg", self.index, (topic, msg)))
 
 
 class Link:
@@ -261,7 +283,8 @@ class Link:
 
     def set_presence(self, info):
         """Sunucuda saklanan 'buradayım' mesajı; sonradan bağlanan da hemen görür."""
-        payload = self.crypto.seal({**info, "id": self.id, "on": 1, "ts": time.time()})
+        payload = self.crypto.seal({**info, "id": self.id, "b": self.boot, "on": 1,
+                                    "ts": time.time()})
         self.presence_packet = _publish(self.presence_topic, payload, retain=True)
         self._broadcast(self.presence_packet)
 
@@ -272,7 +295,18 @@ class Link:
 
     @property
     def connected(self):
-        return any(c.connected for c in self.conns)
+        """En az bir sunucu bağlı ve mesajlarımızı gerçekten iletiyor."""
+        return any(c.ready for c in self.conns)
+
+    @property
+    def offline(self):
+        """Hiçbir sunucuya ulaşılamıyor (her birine en az bir kez denendi)."""
+        return all(c.failed for c in self.conns)
+
+    def ready_for(self):
+        """Kaç saniyedir en az bir sunucu mesajlarımızı iletiyor (hiçbiri iletmiyorsa -1)."""
+        t = [c.ready_at for c in self.conns if c.ready]
+        return time.monotonic() - min(t) if t else -1.0
 
     # ---------------------------------------------------------------- alma
     def poll(self):

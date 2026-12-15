@@ -73,9 +73,99 @@ MACHINE = hashlib.sha256(("PixelBen|" + (os.environ.get("COMPUTERNAME") or "")
                           + "|" + (os.environ.get("USERNAME") or "")).encode()).hexdigest()[:12]
 
 
-def handover_path(owner):
-    """Devir bilgisinin (karakterin ekrandaki yeri) bırakıldığı geçici dosya."""
-    return os.path.join(tempfile.gettempdir(), f"PixelPet_devral_{owner}.json")
+SPOT_SECONDS = 10                  # bırakılan yer bu kadar sn içinde alınırsa kapısız geçilir
+OFFLINE_WAKE = 65                  # uyurken internetim bu kadar sn koparsa kendimi çizerim
+                                   # (çizen program da 60 sn sonra beni bırakır)
+ROOM_SETTLE = 0.6                  # sunucu iletmeye başlayınca odadakilerin gelmesi için beklenir
+REVEAL_MAX = 8                     # oda bilgisi hiç gelmezse açılışta en geç bu kadar sn beklenir
+PRESENCE_REFRESH = 120             # sn; varlık bilgisi ara ara yeniden duyurulur (kaçıran olursa)
+
+
+def spot_path(owner):
+    """Bir karakterin ekrandaki yerinin aynı bilgisayardaki programlar arasında bırakıldığı
+    geçici dosya (karakteri çizen program değişince kapıdan girip çıkmadan aynı yerde sürsün)."""
+    return os.path.join(tempfile.gettempdir(), f"PixelPet_yer_{owner}.json")
+
+
+def release_spot(owner, cx, sender=None, leaving=False):
+    """Bu karakteri artık ben çizmiyorum: yeri (ekrandaki x ortası), onu çizmeye başlayacak
+    programa kalsın. leaving: bırakan program odadan çıkıyor."""
+    try:
+        with open(spot_path(owner), "w", encoding="utf-8") as f:
+            json.dump({"cx": cx, "t": time.time(), "from": sender, "leaving": leaving}, f)
+    except OSError:
+        pass
+
+
+def peek_spot(owner):
+    try:
+        data = read_json(spot_path(owner))
+    except (OSError, ValueError):
+        return None
+    fresh = (isinstance(data, dict) and isinstance(data.get("cx"), (int, float))
+             and isinstance(data.get("t"), (int, float))
+             and 0 <= time.time() - data["t"] <= SPOT_SECONDS)
+    return data if fresh else None
+
+
+def claim_spot(owner):
+    """Bırakılmış yeri alır (ekran x ortası); yoksa ya da bayatsa None."""
+    data = peek_spot(owner)
+    try:
+        os.remove(spot_path(owner))
+    except OSError:
+        pass
+    return data["cx"] if data else None
+
+
+def plan_room(me, peers):
+    """Odadaki programlara bakıp bu programın ne yapacağına karar verir.
+
+    me: {"id", "kr" (karakter: uygulama adı), "pc" (bilgisayar), "since" (açılış zamanı),
+         "drawing" (karakterini şu an kendisi çiziyor mu)}; peers: {kimlik: varlık bilgisi}.
+    Döner: (iş, öbür_kimlik, bekle)
+      ("hide", host, _): karakterimi ben çizmem; host aynı bilgisayarda ikimizi çizen program
+                         (None ise karakterimin asıl hâli başka bilgisayarda açık).
+      ("draw", partner, bekle): karakterimi çizerim; yanına partner'ı da çizerim. bekle=True ise
+                         partner aynı bilgisayarda ve hâlâ kendini çiziyor: çekilince eklenir.
+    Kurallar:
+      - Bir karakterin asıl hâli, öbür karakterle aynı bilgisayarda olmayıp tek başına açık
+        olduğu bilgisayardakidir: sevgilin kendi bilgisayarında açıkken senin bilgisayarındaki
+        PixelSevgilim gizlenir, ekranında onun gerçek karakteri görünür (öbür yön de aynı).
+      - Aynı bilgisayardaki iki karakteri tek program çizer: o an ekranda olan (ilk açılan)
+        çizmeye devam eder, sonradan açılanın karakteri yanına kapıdan gelir.
+    """
+    def info(pid, v):
+        since = v.get("since")
+        return {"id": pid,
+                "kr": v["kr"] if isinstance(v.get("kr"), str) else "?" + pid,
+                "pc": v["pc"] if isinstance(v.get("pc"), str) else "?" + pid,
+                "since": since if isinstance(since, (int, float)) else float("inf"),
+                "drawing": v.get("drawing") is True}
+    insts = [me] + [info(k, v) for k, v in peers.items() if k != me["id"]]
+    kinds = {}
+    for i in insts:
+        kinds.setdefault(i["pc"], set()).add(i["kr"])
+
+    def yields(i):
+        return len(kinds[i["pc"]]) > 1 and any(
+            j["kr"] == i["kr"] and j["pc"] != i["pc"] and len(kinds[j["pc"]]) == 1
+            for j in insts)
+
+    if yields(me):
+        return "hide", None, False
+    others = [i for i in insts if i["kr"] != me["kr"] and not yields(i)]
+    if not others:
+        return "draw", None, False
+    o = min(others, key=lambda i: (i["pc"] != me["pc"], i["since"], i["id"]))
+    if o["pc"] != me["pc"]:
+        return "draw", o["id"], False
+
+    def rank(i):
+        return (not i["drawing"], i["since"], i["id"])
+    if rank(o) < rank(me):
+        return "hide", o["id"], False
+    return "draw", o["id"], o["drawing"]
 
 
 def base_dir():
@@ -908,6 +998,13 @@ class App:
         self.handover_signal = NamedSignal(f"PixelPet_devral_{self.my_id}")
         self.retired = set()                    # kapanırken karakterimi bana devreden program
         self.quitting = False
+        self.since = time.time()                # aynı bilgisayarda kimin çizeceği için
+        self.started = time.monotonic()
+        self.peers = {}                         # odadaki öbür programlar (çevrimiçi)
+        self.host_id = None                     # uykudayken beni çizen program
+        self.wake_at = None                     # çizen çekilince uyanmak için son an
+        self.offline_at = None                  # uyurken internetimin koptuğu an
+        self.presence_at = 0.0                  # varlığımı en son duyurduğum an
         self.leaving = []                       # kapıdan çıkıp gitmekte olanlar
         self.noel = None                        # süren Noel sahnesi
         self.partner_lost_at = None
@@ -929,27 +1026,59 @@ class App:
         self.schedule_auto_message()
         self.start_net()
         # bağlanacaksa önce odaya bak: aynı bilgisayarda öbür program açıksa hiç görünmesin
-        root.after(2000 if self.net else 0, self.reveal)
+        root.after(0, self.reveal_when_ready)
+
+    def reveal_when_ready(self):
+        """Açılışta, odada kimlerin olduğu öğrenilince karakteri gösterir. Bir sunucu mesajlarımızı
+        iletmeye başladıktan kısa süre sonra; internet yoksa 2 sn, sunucular çok yavaşsa en geç
+        REVEAL_MAX sn sonra."""
+        if self.revealed:
+            return
+        net, waited = self.net, time.monotonic() - self.started
+        if (not net or waited >= REVEAL_MAX or net.ready_for() >= ROOM_SETTLE
+                or (waited >= 2 and net.offline)):
+            self.reveal()
+        else:
+            self.root.after(100, self.reveal_when_ready)
 
     def reveal(self):
-        """Açılışta karakteri gösterir (bağlanıyorsa oda bilgisi gelsin diye 2 sn sonra)."""
+        """Karakteri ilk kez gösterir (öbür program ikimizi çiziyorsa yalnız 'açıldı' sayar)."""
         if self.revealed:
             return
         self.revealed = True
         if not self.dormant:
             self.me.show()
+            self.publish_presence()             # artık karakterimi ben çiziyorum
+            self.replan()                       # öbürü ancak ben göründükten sonra gelsin
         self.root.after(900, self.greet)
 
-    def set_dormant(self, on, door=True):
-        """Aynı bilgisayardaki öbür program iki karakteri de çiziyorsa bu program görünmeden
-        çalışır: karakteri ve sesleri gizlenir, yaptıkları öbür programda görünür."""
+    def time_to_wake(self):
+        """Uykudayken uyanma vakti geldi mi (çizen yerimi bıraktı ya da internetim uzun koptu)."""
+        now = time.monotonic()
+        if self.offline_at is not None and now - self.offline_at >= OFFLINE_WAKE:
+            return True
+        return self.wake_at is not None and (now >= self.wake_at or bool(peek_spot(self.my_id)))
+
+    def drawing(self):
+        """Karakterimi şu an bu program mı çiziyor (varlık bilgisinde öbürlerine söylenir)."""
+        return self.revealed and not self.dormant
+
+    def set_dormant(self, on):
+        """Aynı bilgisayardaki öbür program iki karakteri de çiziyorsa (ya da karakterimin asıl
+        hâli başka bilgisayarda açıksa) bu program görünmeden çalışır: karakteri ve sesleri
+        gizlenir. Çizilen karakterlerin yeri bırakılır; onları çizmeye başlayan program kapıdan
+        girip çıkmadan aynı yerde sürdürür."""
         if on == self.dormant:
             return
         self.dormant = on
         me = self.me
         if on:
             self.end_noel(replay=False)
+            if self.revealed and not me.hidden and not me.ghost:
+                release_spot(me.owner, me.center_x(), self.my_id)
             p, self.partner = self.partner, None
+            if p and p.alive and p.pc == MACHINE and not p.hidden:
+                release_spot(p.owner, p.center_x(), self.my_id)
             self.partner_lost_at = None
             for c in ([p] if p else []) + self.leaving:
                 c.destroy()
@@ -961,14 +1090,21 @@ class App:
             me.drag = None
             me.bubble.hide()
             me.win.withdraw()
+            self.publish_presence()
             return
         self.sounds.muted = False
         me.ghost = False
+        cx = claim_spot(me.owner)
         if self.revealed and not me.hidden:
-            if door:                            # çizen program kapandı: kapıdan geri gelir
-                me.arrive(me.x)
-            else:                               # devraldı: olduğu yerde hemen görünür
+            if cx is not None:                  # çizen bıraktı: olduğu yerde hemen görünür
+                if me.state in ("walk", "fall", "drag"):
+                    me.set_state("idle")
+                me.x = cx - me.w / 2
+                me.keep_inside()
                 me.show()
+            else:                               # çizen birden kayboldu: kapıdan geri gelir
+                me.arrive(me.x)
+        self.publish_presence()
 
     # ------------------------------------------------------------ ayarlar
     def load_settings(self):
@@ -1021,18 +1157,26 @@ class App:
             self.publish_presence()
 
     def stop_net(self):
+        if self.hand_over(leaving=True):        # aynı bilgisayardaki öbürü kendini çizsin
+            p, self.partner = self.partner, None
+            p.destroy()
         net, self.net = self.net, None
         if net:
             threading.Thread(target=net.close, daemon=True).start()
+        self.peers = {}
+        self.host_id = self.wake_at = self.offline_at = None
         self.drop_partner()
         self.set_dormant(False)
 
     def publish_presence(self):
         if self.net:
+            self.presence_at = time.monotonic()
             me = self.me
             self.net.set_presence({"cfg": self.profile(), "outfit": me.outfit,
                                    "mode": me.mode if me.mode in SCENE_MODES else None,
-                                   "away": self.away_info(me), "pc": MACHINE})
+                                   "away": self.away_info(me), "pc": MACHINE,
+                                   "kr": self.name, "since": self.since,
+                                   "drawing": self.drawing()})
 
     @staticmethod
     def away_info(me):
@@ -1069,35 +1213,65 @@ class App:
     def on_peers(self, peers):
         # karakterimi bana devredip kapanan program: odadan düşene kadar yok say
         self.retired &= set(peers)
-        peers = {k: v for k, v in peers.items() if k not in self.retired}
-        # aynı bilgisayarda öbür program da açıksa kimliği küçük olan ikimizi birden çizer;
-        # öbürü görünmeden çalışır (ekranda çift karakter olmasın, İkimiz menüsü de çalışsın)
-        if any(v.get("pc") == MACHINE and k < self.my_id for k, v in peers.items()):
+        old, self.peers = self.peers, {k: v for k, v in peers.items() if k not in self.retired}
+        self.replan()
+        if set(self.peers) - set(old):
+            # odaya yeni biri geldi: varlığımı ona canlı mesajla da duyur (sunucu, saklı varlık
+            # mesajını yeni bağlanana bazen iletmiyor; o zaman beni hiç göremezdi)
+            self.publish_presence()
+
+    def my_info(self):
+        return {"id": self.my_id, "kr": self.name, "pc": MACHINE, "since": self.since,
+                "drawing": self.drawing()}
+
+    def replan(self):
+        """Odaya göre: karakterimi çizeyim mi, yanıma kimi çizeyim (bkz. plan_room)."""
+        if not self.net:
+            return
+        action, oid, waiting = plan_room(self.my_info(), self.peers)
+        if action == "hide":
+            self.host_id, self.wake_at, self.offline_at = oid, None, None
             self.set_dormant(True)
             self.reveal()
             return
         if self.dormant:
-            if not self.net.connected:          # kendi bağlantım koptu diye ortaya çıkmayayım
-                return
+            now = time.monotonic()
+            if not self.net.connected:
+                # kendi internetim koptu: kısa kesintide ortaya çıkmayayım; uzun sürerse beni
+                # çizen program da beni bırakmıştır (1 dk), kendimi çizerim
+                self.offline_at = self.offline_at or now
+                self.wake_at = None
+                if now - self.offline_at < OFFLINE_WAKE:
+                    return
+            else:
+                self.offline_at = None
+                if self.host_id in self.peers and not peek_spot(self.my_id):
+                    # beni çizen hâlâ odada (ör. çekiliyor): yerimi bırakmasını biraz bekle
+                    if self.wake_at is None:
+                        self.wake_at = now + 1.5
+                    if now < self.wake_at:
+                        return
+            self.host_id = self.wake_at = self.offline_at = None
             self.set_dormant(False)
         p = self.partner
-        if p and p.owner in peers:
+        if p and p.owner == oid:
             self.partner_lost_at = None
-            p.pc = peers[p.owner].get("pc")
-            outfit = peers[p.owner].get("outfit")
+            info = self.peers[oid]
+            p.pc = info.get("pc")
+            outfit = info.get("outfit")
             if outfit in OUTFITS and outfit != p.outfit and not p.locked:
                 old, p.outfit = p.outfit, outfit
                 self.outfit_changed(p, old)
             return
         if p:
-            if self.net.connected:
-                self.drop_partner()            # karşı taraf kapandı ya da bağlantısı koptu
-            elif not self.partner_lost_at:
-                self.partner_lost_at = time.monotonic()
-            return
-        if peers:
-            pid, info = max(peers.items(), key=lambda kv: kv[1].get("ts") or 0)
-            self.add_partner(pid, info)
+            if p.owner not in self.peers and not self.net.connected:
+                if not self.partner_lost_at:    # kendi internetim koptu: bir dakika bekle
+                    self.partner_lost_at = time.monotonic()
+                return
+            self.drop_partner()                # karşı taraf kapandı, bağlantısı koptu ya da
+            # yerini başka bir program aldı (ör. gerçek sevgilin kendi bilgisayarında açıldı)
+        if oid and not waiting and self.revealed:
+            self.add_partner(oid, self.peers[oid])
 
     def add_partner(self, pid, info):
         p = Character(self, clean_profile(info.get("cfg")), pid, local=False,
@@ -1110,6 +1284,17 @@ class App:
         x = me.x - gap
         if x < left - MARGIN_L * p.scale:
             x = me.x + gap
+        cx = claim_spot(pid) if p.pc == MACHINE else None
+        if cx is not None and not info.get("away"):
+            # aynı bilgisayardaki program az önce kendini çiziyordu: kapısız, aynı yerde sürer
+            if info.get("mode") in SCENE_MODES:
+                p.set_mode(info["mode"])
+            p.x = cx - p.w / 2
+            if abs(p.center_x() - me.center_x()) < p.w / 3:   # üst üste açılmışlarsa yan yana
+                p.x = x
+            p.keep_inside()
+            p.show()
+            return
         if info.get("mode") in SCENE_MODES:
             p.set_mode(info["mode"])               # baygın geldiyse ayılma yedeği de kurulur
         if info.get("away"):                    # o an sporda: kapıdan sonra gelecek
@@ -1420,7 +1605,8 @@ class App:
             (0, "♫", "Ses", act(self.toggle_sound), self.sounds.enabled, True),
         ]
         if self.room_code():
-            items.append((0, "☁", "Bağlantı", act(self.toggle_online), self.online, True))
+            status = ("Bağlı" if self.net.connected else "Bağlanıyor") if self.net else "Bağlantı"
+            items.append((0, "☁", status, act(self.toggle_online), self.online, True))
         # Kapat, menüsü açılan karakterin programını kapatır: kendi karakterinde bu programı,
         # aynı bilgisayardaki öbür programın karakterinde onu. Başka bilgisayardaki karakter
         # buradan kapatılamaz, onda Kapat çıkmaz.
@@ -1499,42 +1685,33 @@ class App:
         self.menu.close()
         NamedSignal.send(f"PixelPet_kapat_{c.owner}")
 
-    def hand_over(self):
-        """Aynı bilgisayardaki öbür programın karakterini ben çiziyorsam, kapanırken ona
-        devrederim: kapıdan gidip gelmeden, tam benim çizdiğim yerde kendisi çizer."""
+    def hand_over(self, leaving):
+        """Aynı bilgisayardaki öbür programın karakterini ben çiziyorsam, bırakırken ona haber
+        veririm: kapıdan gidip gelmeden, tam benim çizdiğim yerde kendisi çizer."""
         p = self.partner
         if not (p and p.alive and p.pc == MACHINE and not p.hidden):
-            return
-        try:
-            with open(handover_path(p.owner), "w", encoding="utf-8") as f:
-                json.dump({"from": self.my_id, "cx": p.center_x()}, f)
-        except OSError:
-            return
-        if NamedSignal.send(f"PixelPet_devral_{p.owner}"):
-            p.bubble.hide()
-            p.win.withdraw()
+            return False
+        release_spot(p.owner, p.center_x(), self.my_id, leaving)
+        if not NamedSignal.send(f"PixelPet_devral_{p.owner}"):
+            return False
+        p.bubble.hide()
+        p.win.withdraw()
+        return True
 
     def take_over(self):
-        """Çizen program kapanırken karakterimi bana devretti."""
-        try:
-            with open(handover_path(self.my_id), encoding="utf-8") as f:
-                data = json.load(f)
-            os.remove(handover_path(self.my_id))
-        except (OSError, ValueError):
+        """Beni çizen program bıraktı (kapandı ya da bağlantısını kesti): hemen kendim çizerim."""
+        data = peek_spot(self.my_id)
+        if not self.dormant or not data:
             return
-        cx, host = data.get("cx"), data.get("from")
-        if not self.dormant or not isinstance(cx, (int, float)) or not isinstance(host, str):
-            return                              # zaten uyandıysa kapıdan geliyordur
-        self.retired.add(host)
-        me = self.me
-        if me.state in ("walk", "fall", "drag"):
-            me.set_state("idle")
-        me.x = cx - me.w / 2
-        me.keep_inside()
-        self.set_dormant(False, door=False)
+        if data.get("leaving") and isinstance(data.get("from"), str):
+            self.retired.add(data["from"])      # odadan düşene kadar onu yok say
+            self.peers.pop(data["from"], None)
+        self.host_id = self.wake_at = self.offline_at = None
+        self.set_dormant(False)
+        self.replan()
 
     def shutdown(self):
-        self.hand_over()
+        self.hand_over(leaving=True)
         if self.net:
             self.net.close()                    # karşı tarafa "gittim" der
         self.root.destroy()
@@ -1580,8 +1757,12 @@ class App:
     def tick(self):
         try:
             self.poll_net()
+            if self.net and time.monotonic() - self.presence_at > PRESENCE_REFRESH:
+                self.publish_presence()
             if self.handover_signal.triggered():
                 self.take_over()
+            if self.dormant and self.time_to_wake():
+                self.replan()
             if self.noel:
                 self.noel_tick()
             for c in self.chars():
