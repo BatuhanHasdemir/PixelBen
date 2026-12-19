@@ -60,6 +60,16 @@ EGG_ROWS = {18: (6, 25), 19: (5, 26), 20: (5, 26), **{y: (4, 27) for y in range(
 EGG_COLORS = ("#fff6e5", "#ead8b8", "#ffffff", "#dcc29a")   # kabuk, gölge, parlama, benek
 SHELL_BIT = [".KKK.", "KWWWK", "KWWK.", ".KK.."]
 LIE_Y = 25                             # yatarken karakterin kare içindeki yüksekliği
+# "Coşkun": biri dili dışarıda öbürünü köşeye kadar kovalar, yakalayınca sansür gelir
+CHASE_WAIT = 8                         # kovalayan koşmaya başlamadan önce sırıtır
+FLEE_STARTLE = 5                       # kaçan önce irkilir
+CORNER_FRAMES = 200                    # köşede titremenin en uzun süresi (yakalanmazsa)
+CENSOR_FRAMES = 60                     # sansürün ekranda kaldığı süre
+CENSOR_BEEP2 = 30                      # ikinci "biiip"
+AFTER_FRAMES = 50                      # sansür kalkınca ikisinin hâli
+DROP = [".X.", "XXX", "XhX", ".X."]    # ter damlası
+DROP_COLORS = {"X": "#74c0fc", "h": "#e7f5ff"}
+BANG = ["X", "X", "X", ".", "X"]       # irkilince başının üstündeki ünlem
 
 
 def draw_door(p, rise, opened):
@@ -259,6 +269,12 @@ def draw_fx(fx, p):
             g.pattern(x, y, HEART, {"X": p["heart"], "h": p["heartL"]})
         elif kind in ("gas", "gasS"):
             g.pattern(x, y, GAS_BIG if kind == "gas" else GAS_SMALL, GAS_COLORS)
+        elif kind == "sweat":
+            g.pattern(x, y, DROP, DROP_COLORS)
+        elif kind.startswith("drool"):                  # dilden sarkan salya (drool<boy>)
+            g.rect(x, y, x, y + int(kind[5:]) - 1, "#a5d8ff")
+        elif kind == "bang":
+            g.pattern(x, y, BANG, {"X": "#ff3b3b"})
         elif kind == "zbig":
             g.pattern(x, y, Z_BIG, {"X": p["z"]})
         elif kind == "zsmall":
@@ -358,24 +374,39 @@ def _notes(t):
     return tuple(fx)
 
 
+PUNCH_HIT = 3        # dövme: dövenin yumruğunun öbürüne değdiği kare
+PUNCH_FRAMES = 16    # dövenin toplam süresi
+HIT_FRAMES = 27      # öbür karakterin yumruğunu yiyenin toplam süresi
+
+
 def _punch(state, t):
-    """Yumruk: eldiven gelir, çarpar, geri döner; karakter ters yöne savrulur."""
-    side = 1 if state == "punchR" else -1
+    """Yumruk yeme. punchR/L: eldiven sağdan/soldan gelir, çarpar, geri döner. hitR/L: yumruğu
+    yanındaki öbür karakter atar (eldiven yok, ilk görünen kare çarpma anı). Karakter ters yöne
+    savrulur."""
+    side = 1 if state.endswith("R") else -1
     fx = []
-    glove_x = {0: 41, 1: 36, 2: 31, 3: 32, 4: 36, 5: 41}.get(t)
-    if glove_x is not None:
-        fx.append(("gloveR" if side == 1 else "gloveL", glove_x if side == 1 else 40 - glove_x, 19))
-    if 2 <= t <= 4:
-        fx.append(("pow", 28 if side == 1 else 13, 14))
+    hit = state.startswith("hit")
+    if hit:
+        t += 1
+        if 2 <= t <= 4:                                 # yumruğun değdiği yanak
+            fx.append(("pow", 29 if side == 1 else 12, 17))
+    else:
+        glove_x = {0: 41, 1: 36, 2: 31, 3: 32, 4: 36, 5: 41}.get(t)
+        if glove_x is not None:
+            fx.append(("gloveR" if side == 1 else "gloveL", glove_x if side == 1 else 40 - glove_x, 19))
+        if 2 <= t <= 4:
+            fx.append(("pow", 28 if side == 1 else 13, 14))
     if 3 <= t < 24:                                     # başın etrafında dönen yıldızlar
         for i in range(3):
             a = t * 0.55 + i * 2.094
             fx.append(("star", round(22 + 9 * math.cos(a)), round(10 + 2.5 * math.sin(a))))
     kx = {2: -2, 3: -2, 4: -1, 5: -1}.get(t, 0) * side
+    # yanındakinden yiyince yalnız uzak yandaki kolu savrulur (öbürünün koluna girmesin)
+    arms = ("kissL" if side == 1 else "kissR") if hit else "out"
     return Pose(kx=kx, fx=tuple(fx),
                 eyes="x" if 2 <= t < 18 else ("closed" if t < 2 else "open"),
                 mouth="o" if t >= 2 else "grit",
-                arms="out" if 2 <= t < 6 else "down")
+                arms=arms if 2 <= t < 6 else "down")
 
 
 def _flex(t, tear=True):
@@ -451,6 +482,21 @@ def _gym(t, leaving):
     if u < 51:
         return Pose(door=(1 - (u - 42) / 8, 0.0), zoom=0)
     return Pose(door=(0.0, 0.0), zoom=0)
+
+
+def _jab(state, t):
+    """Döven: yumruklarını kaldırır, PUNCH_HIT karesinde yanındakinin yüzüne savurur, geri
+    çeker, sonra keyifle güler. vurR: sağındakini, vurL: solundakini döver."""
+    side = 1 if state == "vurR" else -1
+    look = (side, 0)
+    if t < PUNCH_HIT:                                   # gard alıp hafifçe geri çekilir
+        return Pose(arms="guard", kx=-side, mouth="grit", look=look)
+    if t < PUNCH_HIT + 4:                               # yumruk öbürünün yüzünde
+        return Pose(arms="jabR" if side == 1 else "jabL", mouth="grit", look=look,
+                    kx=side * (2 if t < PUNCH_HIT + 2 else 1))
+    if t < PUNCH_HIT + 7:
+        return Pose(arms="guard", mouth="grit", look=look)
+    return Pose(eyes="happy", mouth="laugh")
 
 
 KISS_LAUNCH = 10   # öpücük kalbinin fırladığı kare
@@ -535,6 +581,66 @@ def _sniff(t, side):
     return pose
 
 
+def _creep(t, look):
+    """Coşkun: dili dışarıda sallanır, elleri havada parmakları kıpır kıpır, kaşlarını oynatıp
+    sapık sapık bakar, salyası akar, hızlı hızlı solur. Önce yerinde sırıtır, sonra koşar."""
+    wag = (0, 1, 2, 1)[(t // 2) % 4]
+    run = t >= CHASE_WAIT
+    dy = (t // 2) % 2 if run else (t // 4) % 2
+    k = t % 12                                          # dilin ucundan uzayıp kopan salya
+    x, top = OX + 15 + wag - 1 + (t // 12) % 2, OY + 22 + dy
+    if k < 6:
+        fx = (("drool" + str(k + 1), x, top),)
+    elif k < 10:
+        fx = (("drool2", x, top + 6 + 2 * (k - 6)),)
+    else:
+        fx = ()
+    return Pose(arms=f"sapik{(t // 2) % 2}", eyes=f"leer{(t // 3) % 2}", mouth=f"tongue{wag}",
+                look=look, dy=dy, fx=tuple(fx),
+                legs=("walk1", "walk2")[(t // 2) % 2] if run else "stand")
+
+
+def _flee(t, look):
+    """Kaçan: önce irkilip bağırır, sonra elleri havada, ter içinde köşeye koşar."""
+    side = 1 if look[0] >= 0 else -1
+    if t < FLEE_STARTLE:
+        return Pose(arms="up", eyes="terror", mouth="scream", blush=False, look=look,
+                    fx=(("bang", OX + 16 + side * 12, OY - 4),))
+    fx = []
+    for i in range(2):                                  # arkasında uçuşan ter damlaları
+        k = (t + 4 * i) % 8
+        fx.append(("sweat", OX + 16 - side * (9 + k) - 1, OY + 2 + k // 2 + 3 * i))
+    step = (t // 2) % 2
+    return Pose(arms=("upL", "upR")[step], legs=("walk1", "walk2")[step], dy=step,
+                eyes="terror", mouth="scream", blush=False, look=look, fx=tuple(fx))
+
+
+def _cornered(t, look):
+    """Köşeye sıkışan: elleri yüzünde, tir tir titreyip bağırır."""
+    fx = (("sweat", OX + 3, OY + 4 + t % 10), ("sweat", OX + 26, OY + 6 + (t + 5) % 10))
+    return Pose(arms="cheeks", eyes="terror", mouth="scream" if (t // 8) % 2 == 0 else "o",
+                kx=(-1, 1)[t % 2], blush=False, look=look, fx=fx)
+
+
+def _scuffle(t):
+    """Sansürün altında olanlar: bir o yana bir bu yana savrulurlar (mozaikten seçilir)."""
+    return Pose(kx=(-2, 1, 2, -1)[t % 4], arms=("up", "out", "upL", "upR")[(t // 2) % 4],
+                legs=("walk1", "dangle1", "walk2", "dangle2")[(t // 2) % 4],
+                eyes=("x", "closed", "wide")[(t // 3) % 3], mouth="o", dy=(t // 2) % 2)
+
+
+def _dazed(t):
+    """Sansür kalkınca kaçan: sersemlemiş, başında yıldızlar dönüyor."""
+    return Pose(eyes="x" if t < 30 else "wide", mouth="o" if (t // 6) % 2 else "flat",
+                kx=_wobble(t, 3), fx=_stars(t, 22, 10, 9, 2.5))
+
+
+def _smug(t, look):
+    """Sansür kalkınca Coşkun: keyifli, dudaklarını yalar, başparmak kaldırır."""
+    return Pose(eyes="happy", mouth=f"tongue{(0, 2)[(t // 4) % 2]}", look=look,
+                dy=(t // 6) % 2, arms="thumb" if t >= 10 else "down")
+
+
 def _egg_out(t):
     """"Ben yumurtayım!": kollar havada söyler, yumurtaya dönüşüp sallanır, sonra düşer."""
     if t < EGG_SHELL:
@@ -616,8 +722,10 @@ def pose_for(state, t, look=(0, 0), tear=True):
         return _phrase(state, t)
     if state in ("gym_out", "gym_in"):
         return _gym(t, state == "gym_out")
-    if state in ("punchR", "punchL"):
+    if state in ("punchR", "punchL", "hitR", "hitL"):
         return _punch(state, t)
+    if state in ("vurR", "vurL"):
+        return _jab(state, t)
     if state == "flex":
         return _flex(t, tear)
     if state == "twerk":
@@ -626,6 +734,18 @@ def pose_for(state, t, look=(0, 0), tear=True):
         return _fart(t, 1 if look[0] >= 0 else -1)
     if state == "tirlandi":
         return _sniff(t, 1 if look[0] >= 0 else -1)
+    if state == "kovala":
+        return _creep(t, look)
+    if state == "kac":
+        return _flee(t, look)
+    if state == "kose":
+        return _cornered(t, look)
+    if state == "sansur":
+        return _scuffle(t)
+    if state == "perisan":
+        return _dazed(t)
+    if state == "keyif":
+        return _smug(t, look)
     if state in ("cakL", "cakR"):
         return _highfive(state, t)
     if state == "faint":

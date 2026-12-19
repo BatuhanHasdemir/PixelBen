@@ -223,7 +223,30 @@ def _jingle():
     return _mix(*tracks)
 
 
+def _creepy_laugh():
+    """Coşkun'un kısık, hırıltılı "heh heh heh heh" gülüşü (~0.7 sn)."""
+    out = []
+    for k in range(4):
+        rnd, ph, n = random.Random(11 + k), 0.0, int(RATE * 0.1)
+        for i in range(n):
+            t = i / RATE
+            ph += (240 - 14 * k + 25 * math.sin(2 * math.pi * 9 * t)) / RATE
+            out.append((0.13 * _saw(ph) + 0.05 * (rnd.random() * 2 - 1)) * _env(i, n, 0.01, 0.04))
+        out += [0.0] * int(RATE * 0.07)
+    return out
+
+
+def _beep():
+    """Televizyondaki sansür sesi: düz 1 kHz "biiiip" (~1.1 sn)."""
+    n = int(RATE * 1.1)
+    return [0.09 * math.sin(2 * math.pi * 1000 * i / RATE) * _env(i, n, 0.005, 0.02)
+            for i in range(n)]
+
+
 GENERATORS = {
+    "ciglik": lambda: _sweep(700, 1600, 0.6, 0.13, vibrato=110, curve=0.4),   # İMDAAAT!
+    "hehe": _creepy_laugh,
+    "bip": _beep,
     "viz": lambda: _buzz(1.2),
     "vizdans": lambda: _buzz(6.5, gate=(0.3, 0.15)),
     "viik": lambda: _sweep(900, 2200, 0.6, 0.2, vibrato=60, curve=0.7),

@@ -134,6 +134,7 @@ def palette(colors):
         "S": c["ten"], "Sd": shade(c["ten"], 0.85),
         "St": mix(c["ten"], c["sac"], 0.16), "Std": mix(c["ten"], c["sac"], 0.32),  # kirli sakal
         "E": c["goz"], "B": "#f08a8a", "M": c.get("dudak") or "#8a3a3a", "tongue": "#e8787a",
+        "tongueD": "#c2505a", "bag": mix(c["ten"], "#5f3d6e", 0.35),
         "L": c.get("bacak") or c["ten"], "Ld": shade(c.get("bacak") or c["ten"], 0.85),
         "bow": c.get("fiyonk") or "#ff6b9a", "bowd": shade(c.get("fiyonk") or "#ff6b9a", 0.7),
         "T": c["gomlek"], "Td": shade(c["gomlek"], 0.8),
@@ -532,6 +533,19 @@ def _head(g, d, pose, p, look):
         elif eyes == "x":                               # sersemlemiş X göz
             x0 = ex - 1 if ex < 16 else ex
             g.dots([(x0, ey), (x0 + 2, ey), (x0 + 1, ey + 1), (x0, ey + 2), (x0 + 2, ey + 2)], E)
+        elif eyes.startswith("leer"):                   # sapık bakış: ağır kapak, oynayan kaş
+            up = int(eyes[-1])
+            inner = ex + 2 if ex < 16 else ex - 1       # kaşın burna yakın ucu aşağıda
+            g.rect(ex - 1, ey, ex + 2, ey, p["K"])      # yarı kapalı göz kapağı
+            g.rect(ex, ey + 1, ex + 1, ey + 2, p["W"])
+            px = ex + (1 if lx >= 0 else 0)             # bebek bakılan yana kayık
+            g.rect(px, ey + 1, px, ey + 2, E)
+            g.rect(ex - 1, ey - 2 - up, ex + 2, ey - 2 - up, p["K"])
+            g.dot(inner, ey - 1 - up, p["K"])
+            g.rect(ex, ey + 3, ex + 1, ey + 3, p["bag"])   # göz altı morlukları
+        elif eyes == "terror":                          # dehşet: kocaman beyaz, minicik bebek
+            g.rect(ex, ey - 1, ex + 1, ey + 2, p["W"])
+            g.dot(ex + (1 if lx > 0 else 0), ey + 1, E)
         else:  # closed
             g.rect(ex, ey + 2, ex + 1, ey + 2, E)
             if look.get("kirpik"):
@@ -559,6 +573,18 @@ def _head(g, d, pose, p, look):
     elif pose.mouth == "grit":                          # dişleri sıkmış
         g.rect(14, my, 17, my + 1, M)
         g.rect(14, my, 17, my, p["W"])
+    elif pose.mouth.startswith("tongue"):               # dil dışarıda, sağa sola sallanır
+        w = int(pose.mouth[-1]) - 1
+        g.rect(13, my, 18, my, M)
+        g.rect(14, my + 1, 17, my + 1, M)
+        g.rect(15 + w, my + 1, 16 + w, my + 4, p["tongue"])
+        g.rect(15 + w, my + 2, 15 + w, my + 3, p["tongueD"])     # dilin ortasındaki çizgi
+        g.dots([(14 + w, my + 2), (14 + w, my + 3), (17 + w, my + 2), (17 + w, my + 3),
+                (14 + w, my + 4), (17 + w, my + 4), (15 + w, my + 5), (16 + w, my + 5)], M)
+    elif pose.mouth == "scream":                        # avazı çıktığı kadar bağırıyor
+        g.rect(14, my - 1, 17, my + 2, M)
+        g.rect(15, my - 1, 16, my - 1, "#3a1414")
+        g.rect(15, my + 2, 16, my + 2, p["tongue"])
     elif pose.mouth == "chomp":                         # kocaman açık, dişli ağız
         g.rect(13, my - 1, 18, my + 1, M)
         g.dots([(13, my - 1), (15, my - 1), (17, my - 1),
@@ -602,6 +628,18 @@ def _arms(g, d, arms, p):
         mrect(side, 9, 22, 10, 24, T)
         mrect(side, 10, 22, 10, 24, Td)
         mrect(side, 11, 22, 13, 23, S)
+
+    def guard(side):                                    # yumruk göğsün önünde (gard)
+        mrect(side, 9, 22, 10, 24, T)
+        mrect(side, 10, 22, 10, 24, Td)
+        mrect(side, 11, 21, 13, 23, S)
+        mrect(side, 11, 23, 13, 23, Sd)
+
+    def jab(side):                                      # yumruk öbürünün yüzüne uzanır
+        mrect(side, 8, 20, 10, 22, T)
+        mrect(side, 5, 18, 7, 20, S)
+        mrect(side, 1, 15, 4, 18, S)
+        mrect(side, 1, 15, 1, 18, Sd)                   # parmak boğumları
 
     if arms == "heart":                                 # elleriyle göğsünde kalp
         for side in (0, 1):
@@ -652,8 +690,20 @@ def _arms(g, d, arms, p):
             mrect(side, 10, 22, 10, 24, Td)
             mrect(side, 8, 25, 9, 29, S)
             mrect(side, 7, 30, 9, 31, S)
+    elif arms.startswith("sapik"):                      # eller havada, parmaklar kıpır kıpır
+        a = int(arms[-1])
+        for side, alt in ((0, a), (1, 1 - a)):
+            up(side, alt)
+            mrect(side, 4 - alt, 12 + alt, 4 - alt, 12 + alt, S)
+            mrect(side, 6 - alt, 11 + alt, 6 - alt, 12 + alt, S)
+            mrect(side, 7 - alt, 13 + alt, 7 - alt, 13 + alt, S)
     elif arms == "grab":
         grab(0), grab(1)
+    elif arms == "guard":
+        guard(0), guard(1)
+    elif arms in ("jabL", "jabR"):                      # bir kol yumrukta, öbürü gardda
+        side = 0 if arms == "jabL" else 1
+        jab(side), guard(1 - side)
     elif arms == "out":
         out(0), out(1)
     elif arms == "up":

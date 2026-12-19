@@ -16,14 +16,16 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 SHOTS = [("idle", 0), ("idle", 8), ("walk", 0), ("walk", 3), ("drag", 0), ("fall", 0),
          ("wave", 0), ("love", 5), ("dance", 4), ("sleep", 8), ("tv", 10), ("tv", 55),
          ("tv", 80), ("flex", 2), ("flex", 6), ("flex", 12), ("flex", 24), ("punchR", 1),
-         ("punchR", 2), ("punchR", 8), ("punchL", 2), ("gym_out", 3), ("gym_out", 10),
+         ("punchR", 2), ("punchR", 8), ("punchL", 2), ("vurR", 1), ("vurR", 4),
+         ("hitL", 1), ("gym_out", 3), ("gym_out", 10),
          ("gym_out", 17), ("gym_out", 25), ("gym_out", 32), ("gym_out", 38), ("gym_out", 46),
          ("gym_in", 26), ("bees", 3), ("bees", 14), ("kalp", 3), ("yanak", 0), ("yiyecem", 4),
          ("goz_kirp", 0), ("reverans", 10), ("kanat", 3), ("flies", 5), ("cakR", 6),
          ("cakL", 6), ("kissL", 12), ("faint", 4), ("faint", 20), ("faint", 70),
          ("cicekli1", 5), ("atR", 3), ("egg_out", 4), ("egg_out", 16), ("egg_out", 34),
          ("egg_hatch", 20), ("egg_hatch", 30), ("yemek_bekle", 0), ("burger", 9),
-         ("burger", 13), ("burger", 70), ("noel", 4), ("noel", 30)]
+         ("burger", 13), ("burger", 70), ("noel", 4), ("noel", 30), ("kovala", 3),
+         ("kovala", 12), ("kac", 1), ("kac", 8), ("kose", 3), ("perisan", 8), ("keyif", 14)]
 SCALE = 4
 
 cfg_path = sys.argv[1] if len(sys.argv) > 1 else os.path.join(HERE, "config.json")
