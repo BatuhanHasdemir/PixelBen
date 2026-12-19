@@ -26,11 +26,14 @@ from bubble import KEY, Bubble
 from effects import FlyingHeart
 from net import Link
 from radial import RadialMenu
-from effects import ChristmasTree, burger_sprite, flower_sprite
-from scenes import (BURGER_BITE, BURGER_BITES, BURGER_FRAMES, EGG_CRACK, EGG_DROP,
+from effects import CensorBox, ChristmasTree, burger_sprite, flower_sprite
+from scenes import (AFTER_FRAMES, CENSOR_BEEP2, CENSOR_FRAMES, CHASE_WAIT, CORNER_FRAMES,
+                    FLEE_STARTLE,
+                    BURGER_BITE, BURGER_BITES, BURGER_FRAMES, EGG_CRACK, EGG_DROP,
                     EGG_HATCH_FRAMES, EGG_OPEN, EGG_SHELL, FAINT_DIZZY, FLOWER_COLORS,
-                    GYM_FRAMES, HIGHFIVE_HIT, KISS_LAUNCH, LIE_Y, NOEL_FRAMES, NOEL_JUMP_END,
-                    NOEL_JUMP_START, NOEL_RISE, PHRASE_POSES, TWERK_END, TWERK_FRAMES,
+                    GYM_FRAMES, HIGHFIVE_HIT, HIT_FRAMES, KISS_LAUNCH, LIE_Y, NOEL_FRAMES,
+                    NOEL_JUMP_END, NOEL_JUMP_START, NOEL_RISE, PHRASE_POSES, PUNCH_FRAMES,
+                    PUNCH_HIT, TWERK_END, TWERK_FRAMES,
                     TWERK_START, FART_AT, FART_FRAMES, SNIFF_AT, SNIFF_FAINT, SNIFF_FRAMES,
                     bee_fx, butterfly_fx, noel_lift, pose_for, render)
 from sounds import Sounds
@@ -63,8 +66,11 @@ REMOTE_ACTIONS = {"speak", "hug", "dance", "flex", "kiss", "punch", "mode", "out
 # sonradan gelen de görsün diye saklananlar
 STATE_ACTIONS = {"outfit", "mode", "gym", "back", "egg"}
 COUPLE_GAP = {"saril": 20, "cak": 20, "dans": 30, "yemek": 24, "tir": 32}   # ikili hareketlerde aradaki mesafe
-COUPLE_KINDS = ("saril", "opucuk", "cak", "dans", "yemek", "tir")
+COUPLE_KINDS = ("saril", "opucuk", "cak", "dans", "yemek", "tir", "coskun")
+CHASE_GAP = 18                      # Coşkun yakalarken aradaki mesafe
+CHASE_GIVE_UP = 400                 # kovalama bir şekilde takılırsa bu kadar kareden sonra bırakır
 NOEL_GAP = 54                       # Noel sahnesinde ikisinin arası (ağaç ortada durur)
+PUNCH_GAP = 22                      # döverken aradaki mesafe: yumruk tam yüzüne değer
 EGG_STATES = ("egg_out", "egg_in", "egg_hatch")
 HEX = re.compile(r"^#[0-9a-fA-F]{6}$")
 # bu bilgisayarın kısa izi: öbür program da bu bilgisayardaysa ikisinden yalnız biri iki
@@ -87,12 +93,16 @@ def spot_path(owner):
     return os.path.join(tempfile.gettempdir(), f"PixelPet_yer_{owner}.json")
 
 
-def release_spot(owner, cx, sender=None, leaving=False):
-    """Bu karakteri artık ben çizmiyorum: yeri (ekrandaki x ortası), onu çizmeye başlayacak
-    programa kalsın. leaving: bırakan program odadan çıkıyor."""
+def release_spot(c, sender=None, leaving=False):
+    """c karakterini artık ben çizmiyorum: yeri (ekrandaki x ortası), onu çizmeye başlayacak
+    programa kalsın; o an kapıdan giriyorsa girişin kaçıncı karesinde olduğu da.
+    leaving: bırakan program odadan çıkıyor."""
+    data = {"cx": c.center_x(), "t": time.time(), "from": sender, "leaving": leaving}
+    if c.state == "gym_in":
+        data["door"] = c.state_t
     try:
-        with open(spot_path(owner), "w", encoding="utf-8") as f:
-            json.dump({"cx": cx, "t": time.time(), "from": sender, "leaving": leaving}, f)
+        with open(spot_path(c.owner), "w", encoding="utf-8") as f:
+            json.dump(data, f)
     except OSError:
         pass
 
@@ -109,13 +119,13 @@ def peek_spot(owner):
 
 
 def claim_spot(owner):
-    """Bırakılmış yeri alır (ekran x ortası); yoksa ya da bayatsa None."""
+    """Bırakılmış yeri alır (bkz. release_spot); yoksa ya da bayatsa None."""
     data = peek_spot(owner)
     try:
         os.remove(spot_path(owner))
     except OSError:
         pass
-    return data["cx"] if data else None
+    return data
 
 
 def plan_room(me, peers):
@@ -290,6 +300,14 @@ class Character:
         self.wake_job = None                     # bayılınca kendiliğinden ayılma zamanlayıcısı
         self.away_kind = "gym"                   # nasıl gitti: "gym" (kapıdan) / "egg" (düştü)
         self.kiss_target = None
+        self.punch_target = None                 # dövmeye gittiği / yumruğu inecek olan
+        self.punch_tries = 0                     # o yer değiştirirse yeniden yanına gitme hakkı
+        self.chase_target = None                 # Coşkun: kovaladığı
+        self.chaser = None                       # Coşkun: onu kovalayan
+        self.flee_x = None                       # kaçarken gittiği köşe
+        self.run_speed = 0                       # kovalarken / kaçarken kare başına adım
+        self.pose_now = None                     # en son çizilen poz (sansür mozaiği için)
+        self.grids = {}
         self.on_gone = None                      # kapıdan çıkıp tamamen gidince çağrılır
         self.x = self.y = 0
         self.set_size(app.size_name)
@@ -404,6 +422,19 @@ class Character:
             self.cache.popitem(last=False)
         return img
 
+    def grid_now(self):
+        """Ekrandaki karenin renk matrisi (sansür mozaiği bunu bulanıklaştırır)."""
+        pose = self.pose_now
+        if pose is None:
+            return None
+        key = (pose, self.outfit_now())
+        grid = self.grids.get(key)
+        if grid is None:
+            if len(self.grids) > 40:
+                self.grids.clear()
+            grid = self.grids[key] = render(pose, *self.style_for(key[1]))
+        return grid
+
     def rest_state(self):
         return self.mode if self.mode in SCENE_MODES else "idle"
 
@@ -451,10 +482,22 @@ class Character:
         self.walk_then = then
 
     def show(self):
-        self.label.config(image=self.image_for(pose_for(self.state, 0)))
+        pose = pose_for(self.state, self.state_t, self.look_dir, self.tear)
+        self.label.config(image=self.image_for(pose))
         self.place()
         self.win.deiconify()
         force_topmost(self.win)
+
+    def take_spot(self, spot):
+        """Aynı bilgisayardaki öbür programın az önce çizdiği yerden kapısız sürer (bkz.
+        release_spot); o kapıdan giriyorduysa giriş kaldığı kareden devam eder."""
+        self.x = spot["cx"] - self.w / 2
+        door = spot.get("door")
+        if type(door) is int and door >= 0:
+            t = door + max(0, int((time.time() - spot["t"]) * 1000 / TICK))
+            if t < GYM_FRAMES - 1:
+                self.set_state("gym_in", GYM_FRAMES - t)
+                self.state_t = t
 
     def destroy(self):
         self.alive = False
@@ -664,8 +707,74 @@ class Character:
             self.hold = max(self.hold, BURGER_FRAMES + 20)
 
     def act_punch(self, r):
-        """Karakterin sağına tıklanırsa sağdan, soluna tıklanırsa soldan yumruk."""
-        self.set_state("punchR" if r else "punchL", 28)
+        """Döv: kız (menüsünde Döv yerine Çiçek olan) da ekrandaysa yanına gelip yumruğu o atar;
+        Pixel Ben ona hiç vurmaz. Yoksa karakterin sağına tıklanırsa (r) sağdan, soluna
+        tıklanırsa soldan eldiven gelir."""
+        beater = self.app.other(self)
+        if beater and beater.cfg.get("dov") == "cicek" and beater.can_punch(self):
+            beater.punch(self, r)
+        else:
+            self.set_state("punchR" if r else "punchL", 28)
+
+    def can_punch(self, target):
+        """Öbürünü dövmeye gidebilir mi: ikisi de ekranda, aynı monitörde ve bu serbest."""
+        return (self.alive and target.alive and not (self.hidden or self.ghost or target.hidden)
+                and not self.busy() and not self.drag and self.state not in ("fall", "drag")
+                and self.area() == target.area())
+
+    def punch(self, target, r, tries=2):
+        """Öbür karakteri döver: yanına gider, yumruğunu yüzüne indirir. Art arda tıklanırsa
+        yumruklar birbirini bölmez; her yumruk indikten sonra yenisi atılır."""
+        if self.punch_target is target and (
+                (self.state in ("vurL", "vurR") and self.state_t < PUNCH_HIT)
+                or (self.state == "walk" and self.walk_then == self.throw_punch)):
+            return                              # önceki yumruk henüz inmedi
+        self.leave_scene()
+        self.drag = None
+        self.punch_target, self.punch_tries = target, tries
+        target.hold = max(target.hold, 80)      # dövülecek olan bu arada gezinmeye kalkmasın
+        if target.state == "walk" and target.walk_then is None:
+            target.set_state("idle")
+        s = self.scale
+        left, _, right, _ = target.area()
+        dx = self.center_x() - target.center_x()
+        side = (1 if dx > 0 else -1) if abs(dx) >= 2 * s else (1 if r else -1)
+        tx = target.x + side * PUNCH_GAP * s
+        if not left - MARGIN_L * s <= tx <= right - self.w + MARGIN_R * s:
+            tx = target.x - side * PUNCH_GAP * s    # o yanında yer yoksa öbür yanına geçer
+        if abs(tx - self.x) <= 2 * s:
+            self.throw_punch()
+        else:
+            self.walk_to(tx, then=self.throw_punch)
+
+    def throw_punch(self):
+        """Dövülecek olanın yanında: yumruğu savurur, PUNCH_HIT karesinde yüzüne iner."""
+        target = self.punch_target
+        if (not target or not self.can_punch(target) or target.busy() or target.drag
+                or target.state in ("fall", "drag")):
+            self.punch_target = None
+            return
+        if abs(abs(self.center_x() - target.center_x()) - PUNCH_GAP * self.scale) > 4 * self.scale:
+            # dövülecek olan bu arada başka yere taşındı: yeniden yanına gider
+            if self.punch_tries > 0:
+                self.punch(target, True, self.punch_tries - 1)
+            else:
+                self.punch_target = None
+            return
+        self.face(target)
+        self.set_state("vurR" if target.center_x() > self.center_x() else "vurL", PUNCH_FRAMES)
+        self.hold = max(self.hold, PUNCH_FRAMES + 30)
+        target.hold = max(target.hold, 40)
+
+    def land_punch(self):
+        """Yumruk iner: dövülen, vurulduğu yandan sersemler (eldivensiz)."""
+        target, self.punch_target = self.punch_target, None
+        if (not target or not target.alive or target.hidden or target.busy() or target.drag
+                or target.state in ("fall", "drag")):
+            return
+        target.set_state("hitR" if self.state == "vurL" else "hitL", HIT_FRAMES)
+        target.hold = max(target.hold, HIT_FRAMES + 20)
+        self.app.sounds.play("yumruk")
 
     def act_mode(self, m=None):
         if m is None or m in SCENE_MODES:
@@ -797,7 +906,8 @@ class Character:
         self.app.sounds.play(sound)
 
     def arrive(self, x):
-        """Karşı taraf bağlanınca: yerden bir kapı çıkar, karakter oradan gelir."""
+        """Ekrana geliş (açılışta ve karşı taraf bağlanınca): yerden bir kapı çıkar, karakter
+        oradan girer."""
         self.x = x
         self.hidden = True
         self.state = "away"
@@ -877,6 +987,44 @@ class Character:
             if then:
                 then()
 
+    def flee_step(self):
+        """Coşkun'dan kaçış: irkilir, sonra köşeye koşar; varınca köşede titrer."""
+        if self.state_t < FLEE_STARTLE:
+            return
+        dx = self.flee_x - self.x
+        step = self.run_speed
+        self.x += min(abs(dx), step) * (1 if dx > 0 else -1)
+        if abs(dx) <= step:
+            self.set_state("kose", CORNER_FRAMES)
+            if self.chaser:
+                self.face(self.chaser)
+
+    def chased(self):
+        c = self.chaser
+        return bool(c and c.alive and c.state == "kovala" and c.chase_target is self)
+
+    def chase_step(self):
+        """Coşkun: önce sırıtır, sonra kaçanın peşinden koşar; köşeye sıkışınca yakalar."""
+        t = self.chase_target
+        if (not t or not t.alive or t.hidden or self.hidden or t.drag or t.chaser is not self
+                or t.state not in ("kac", "kose") or self.state_t > CHASE_GIVE_UP):
+            self.chase_target = None
+            self.set_state("idle")
+            return
+        if self.state_t < CHASE_WAIT:
+            self.face(t)
+            return
+        way = 1 if t.center_x() >= self.center_x() else -1
+        goal = t.x - way * CHASE_GAP * self.scale
+        dx = goal - self.x
+        step = self.run_speed
+        self.look_dir = (way, 0)
+        if abs(dx) <= step and t.state == "kose":
+            self.x = goal
+            self.app.caught(self, t)
+            return
+        self.x += min(abs(dx), step) * (1 if dx > 0 else -1)
+
     def step(self):
         if self.state == "away":
             return
@@ -893,10 +1041,18 @@ class Character:
                 return
         elif s == "walk":
             self.walk_step()
+        elif s == "kac":
+            self.flee_step()
+        elif s == "kovala":
+            self.chase_step()
+        elif s == "kose" and not self.chased():        # kovalayan vazgeçti: titremeyi bırakır
+            self.set_state(self.rest_state())
         elif self.timer:
             self.timer -= 1
             if s in ("kissL", "kissR") and self.state_t == KISS_LAUNCH:
                 self.launch_kiss()
+            elif s in ("vurL", "vurR") and self.state_t == PUNCH_HIT:
+                self.land_punch()
             if not self.timer:
                 if s == "gym_out":
                     self.go_away()
@@ -921,6 +1077,7 @@ class Character:
         if (self.outfit_now() == "forma" and pose.arms == "down" and pose.prop is None
                 and not pose.chair and pose.door is None and not pose.lie):
             pose = pose._replace(prop=f"flag{(self.t // 4) % 2}")   # formalıyken bayrak
+        self.pose_now = pose
         self.label.config(image=self.image_for(pose))
         self.place()
         if self.bubble.visible:
@@ -1007,6 +1164,7 @@ class App:
         self.presence_at = 0.0                  # varlığımı en son duyurduğum an
         self.leaving = []                       # kapıdan çıkıp gitmekte olanlar
         self.noel = None                        # süren Noel sahnesi
+        self.censor = None                      # Coşkun yakalayınca gelen sansür
         self.partner_lost_at = None
         self.net = None
         self.save_settings()                    # kimlik ilk açılışta kaydedilsin
@@ -1042,15 +1200,16 @@ class App:
             self.root.after(100, self.reveal_when_ready)
 
     def reveal(self):
-        """Karakteri ilk kez gösterir (öbür program ikimizi çiziyorsa yalnız 'açıldı' sayar)."""
+        """Karakteri ilk kez gösterir: yerden çıkan kapıdan girer (öbür program ikimizi
+        çiziyorsa yalnız 'açıldı' sayar; o zaman karakterimi o, kapıdan getirir)."""
         if self.revealed:
             return
         self.revealed = True
         if not self.dormant:
-            self.me.show()
+            self.me.arrive(self.me.x)
             self.publish_presence()             # artık karakterimi ben çiziyorum
             self.replan()                       # öbürü ancak ben göründükten sonra gelsin
-        self.root.after(900, self.greet)
+        self.root.after(GYM_FRAMES * TICK + 400, self.greet)    # kapıdan çıkınca konuşur
 
     def time_to_wake(self):
         """Uykudayken uyanma vakti geldi mi (çizen yerimi bıraktı ya da internetim uzun koptu)."""
@@ -1074,11 +1233,12 @@ class App:
         me = self.me
         if on:
             self.end_noel(replay=False)
+            self.end_censor()
             if self.revealed and not me.hidden and not me.ghost:
-                release_spot(me.owner, me.center_x(), self.my_id)
+                release_spot(me, self.my_id)
             p, self.partner = self.partner, None
             if p and p.alive and p.pc == MACHINE and not p.hidden:
-                release_spot(p.owner, p.center_x(), self.my_id)
+                release_spot(p, self.my_id)
             self.partner_lost_at = None
             for c in ([p] if p else []) + self.leaving:
                 c.destroy()
@@ -1094,12 +1254,12 @@ class App:
             return
         self.sounds.muted = False
         me.ghost = False
-        cx = claim_spot(me.owner)
+        spot = claim_spot(me.owner)
         if self.revealed and not me.hidden:
-            if cx is not None:                  # çizen bıraktı: olduğu yerde hemen görünür
+            if spot:                            # çizen bıraktı: olduğu yerde hemen görünür
                 if me.state in ("walk", "fall", "drag"):
                     me.set_state("idle")
-                me.x = cx - me.w / 2
+                me.take_spot(spot)
                 me.keep_inside()
                 me.show()
             else:                               # çizen birden kayboldu: kapıdan geri gelir
@@ -1284,12 +1444,12 @@ class App:
         x = me.x - gap
         if x < left - MARGIN_L * p.scale:
             x = me.x + gap
-        cx = claim_spot(pid) if p.pc == MACHINE else None
-        if cx is not None and not info.get("away"):
+        spot = claim_spot(pid) if p.pc == MACHINE else None
+        if spot and not info.get("away"):
             # aynı bilgisayardaki program az önce kendini çiziyordu: kapısız, aynı yerde sürer
             if info.get("mode") in SCENE_MODES:
                 p.set_mode(info["mode"])
-            p.x = cx - p.w / 2
+            p.take_spot(spot)
             if abs(p.center_x() - me.center_x()) < p.w / 3:   # üst üste açılmışlarsa yan yana
                 p.x = x
             p.keep_inside()
@@ -1315,6 +1475,7 @@ class App:
 
     def drop_partner(self):
         self.end_noel(replay=False)
+        self.end_censor()
         p, self.partner = self.partner, None
         self.partner_lost_at = None
         if not p:
@@ -1375,11 +1536,14 @@ class App:
             c.leave_scene()
             c.drag = None
             c.hold = 200
-            if c.state in ("walk", "tv", "sleep", "drag", "fall"):
+            if c.state in ("walk", "tv", "sleep", "drag", "fall", "kac", "kovala", "kose"):
                 c.set_state("idle")
         b.face(a)
         if kind == "opucuk":
             a.kiss_at(b)
+            return
+        if kind == "coskun":
+            self.start_chase(a, b)
             return
         s = a.scale
         gap = COUPLE_GAP[kind] * s
@@ -1421,6 +1585,90 @@ class App:
             self.root.after(FART_AT * TICK, lambda: line(a, "Pırrrt!", 1800))
             self.root.after(SNIFF_AT * TICK, lambda: line(b, "IIYYY!", 1500))
         a.hold = b.hold = 160
+
+    # ------------------------------------------------------------ Coşkun
+    def start_chase(self, a, b):
+        """Coşkun: a, dili dışarıda ve elleri havada b'yi kovalar. b ekranın kendine yakın alt
+        köşesine kaçar (a o yolu kesiyorsa öbür köşeye) ve orada titrer; a yetişince yakalar."""
+        s = b.scale
+        left, _, right, _ = b.area()
+        lo, hi = left - MARGIN_L * s, right - b.w + MARGIN_R * s
+        side = -1 if b.x - lo <= hi - b.x else 1
+        if (a.center_x() - b.center_x()) * side > 2 * s:      # kovalayan o köşenin tarafında
+            side = -side
+        b.flee_x = lo if side < 0 else hi
+        b.chaser, a.chase_target = a, b
+        # uzak köşeye de en geç ~3 sn'de varsın; kovalayan biraz daha ağır gelsin
+        b.run_speed = max(3 * s, abs(b.flee_x - b.x) / 45)
+        a.run_speed = max(2 * s, abs(b.flee_x - side * CHASE_GAP * s - a.x) / 70)
+        b.look_dir = (side, 0)
+        b.set_state("kac")
+        a.set_state("kovala")
+        a.face(b)
+        b.say("İMDAAAT!", 2600, sound="ciglik")
+
+        def grin():
+            if a.alive and not a.hidden and a.state == "kovala":
+                a.say("Hehehe... gel buraya!", 3200, sound="hehe")
+        self.root.after(CHASE_WAIT * TICK, grin)
+
+    def caught(self, a, b):
+        """Yakaladı: ikisinin üstüne mozaikli "SANSÜR" bandı gelir, bip sesi çalar. Sansür
+        sürerken ikisi de kilitlidir (tıklama, sürükleme, menü çalışmaz)."""
+        if self.censor or a.hidden or b.hidden or a.ghost or b.ghost:
+            return
+        a.chase_target = b.chaser = None
+        if self.menu.visible:
+            self.menu.close()
+        for c in (a, b):
+            c.set_state("sansur", CENSOR_FRAMES + 40)
+            c.locked = True
+            c.drag = None
+            c.hold = 400
+            c.bubble.hide()
+        box = CensorBox(self.root, a.scale)
+        box.cover([(c.x, c.y) for c in (a, b)])
+        # bir şey ters giderse kilit sonsuza dek kalmasın
+        self.censor = {"a": a, "b": b, "t": 0, "box": box,
+                       "job": self.root.after(15000, self.end_censor)}
+        self.sounds.play("bip")
+
+    def censor_tick(self):
+        n = self.censor
+        n["t"] += 1
+        t, a, b = n["t"], n["a"], n["b"]
+        if not (a.alive and b.alive) or a.hidden or b.hidden:
+            self.end_censor()
+            return
+        if t % 2 == 1:                          # altındaki arbede mozaikte kıpırdasın
+            n["box"].show([(c.x, c.y, c.grid_now()) for c in (a, b)])
+        if t == CENSOR_BEEP2:
+            self.sounds.play("bip")
+        if t >= CENSOR_FRAMES:
+            self.end_censor()
+
+    def end_censor(self):
+        """Sansür kalkar: kaçan sersemlemiş, Coşkun keyifli kalır (yarıda kesildiyse ikisi de
+        olduğu gibi kalır)."""
+        n, self.censor = self.censor, None
+        if not n:
+            return
+        self.root.after_cancel(n["job"])
+        n["box"].destroy()
+        a, b = n["a"], n["b"]
+        for c in (a, b):
+            c.locked = False
+        done = n["t"] >= CENSOR_FRAMES
+        for c, after in ((a, "keyif"), (b, "perisan")):
+            if not c.alive or c.state != "sansur":
+                continue
+            if done and not c.hidden:
+                c.set_state(after, AFTER_FRAMES)
+                c.hold = AFTER_FRAMES + 40
+            else:
+                c.set_state(c.rest_state())
+        if done and a.alive and b.alive:
+            a.face(b)
 
     # ------------------------------------------------------------ Noel
     def outfit_changed(self, c, old):
@@ -1587,6 +1835,7 @@ class App:
             (0, "♪", "Dans edin", lambda: self.couple("dans", c, o), False),
             (0, "♨", "Hamburger", lambda: self.couple("yemek", c, o), False),
             (0, "☁", "Tır yap", lambda: self.couple("tir", c, o), False),
+            (0, "☻", "Coşkun", lambda: self.couple("coskun", c, o), False),
             (1, "↩", "Geri", lambda: self.show_menu(c), False),
         ])
 
@@ -1691,7 +1940,7 @@ class App:
         p = self.partner
         if not (p and p.alive and p.pc == MACHINE and not p.hidden):
             return False
-        release_spot(p.owner, p.center_x(), self.my_id, leaving)
+        release_spot(p, self.my_id, leaving)
         if not NamedSignal.send(f"PixelPet_devral_{p.owner}"):
             return False
         p.bubble.hide()
@@ -1718,7 +1967,8 @@ class App:
 
     # ------------------------------------------------------------ zamanlayıcılar
     def greet(self):
-        self.perform(self.me, "speak", m=random.choice(self.me.words()), i=True)
+        # o an el sallıyorsa (öbürü de geldiyse) pozu bozulmasın, yalnız konuşsun
+        self.perform(self.me, "speak", m=random.choice(self.me.words()), i=False)
 
     def schedule_auto_message(self):
         minutes = self.cfg.get("otomatik_mesaj_dakika", 20)
@@ -1750,6 +2000,8 @@ class App:
                 force_topmost(c.win)
                 if c.bubble.visible:
                     force_topmost(c.bubble.win)
+        if self.censor:                         # sansür karakterlerin üstünde kalsın
+            force_topmost(self.censor["box"].win)
         if self.menu.visible:
             force_topmost(self.menu.win)
         self.root.after(1500, self.keep_on_top)
@@ -1776,6 +2028,8 @@ class App:
                     if c in self.leaving:
                         self.leaving.remove(c)
                     c.destroy()
+            if self.censor:                     # karakterler bu karede kımıldadıktan sonra
+                self.censor_tick()
         finally:
             # zamanlamayı telafi et: iş ne kadar sürerse sürsün kareler 60 ms'de bir gelsin
             now = time.perf_counter()

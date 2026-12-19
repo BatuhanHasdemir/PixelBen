@@ -1,5 +1,6 @@
 """Ekranda serbestçe uçan efektler: öpücük kalbi imlece uçar ve minik kalplere dağılır,
-çiçek atılınca lale yay çizerek karakterin eline uçar."""
+çiçek atılınca lale yay çizerek karakterin eline uçar. Ayrıca Coşkun'un sansür kutusu ve
+Noel'deki yılbaşı ağacı."""
 import math
 import tkinter as tk
 
@@ -120,6 +121,152 @@ class FlyingHeart:
             self.root.after(FRAME_MS, self._burst)
         else:
             self.win.destroy()
+
+
+# ------------------------------------------------------------ sansür
+GLYPHS = {
+    "S": [".XXXX", "X....", "X....", ".XXX.", "....X", "....X", "XXXX."],
+    "A": [".XXX.", "X...X", "X...X", "XXXXX", "X...X", "X...X", "X...X"],
+    "N": ["X...X", "XX..X", "XX..X", "X.X.X", "X..XX", "X..XX", "X...X"],
+    "Ü": ["X...X", "X...X", "X...X", "X...X", "X...X", "X...X", ".XXX."],
+    "R": ["XXXX.", "X...X", "X...X", "XXXX.", "X.X..", "X..X.", "X...X"],
+}
+CENSOR_TEXT = "SANSÜR"
+CENSOR_BLOCK = 4                       # mozaiğin bir karesi (mantıksal piksel)
+BAR_H, BAR_PAD = 12, 3                 # bandın yüksekliği, yazının banttaki üst boşluğu
+BAR_COLOR, TEXT_COLOR = "#0b0b0b", "#ffffff"
+# karakterin karesinde (48x52) sansürün örttüğü bölge: kollar, yana savrulma ve ayaklar dahil
+COVER_X0, COVER_X1, COVER_Y0, COVER_Y1 = 6, 42, 8, 52
+_RGB = {}
+
+
+def _rgb(c):
+    v = _RGB.get(c)
+    if v is None:
+        v = _RGB[c] = tuple(int(c[i:i + 2], 16) for i in (1, 3, 5))
+    return v
+
+
+def text_width(text):
+    return len(text) * 7 - 1                           # 5 genişlik + kalınlık + 1 boşluk
+
+
+def mosaic(px, block=CENSOR_BLOCK):
+    """Renk matrisini kare kare bulanıklaştırır: içinde tek piksel bile olan kare, içindeki
+    renklerin ortalamasıyla boyanır (alttaki karakter kenardan sızmasın); boş kareler saydam."""
+    h, w = len(px), len(px[0])
+    out = [[None] * w for _ in range(h)]
+    for by in range(0, h, block):
+        for bx in range(0, w, block):
+            r = g = b = n = 0
+            for y in range(by, min(by + block, h)):
+                row = px[y]
+                for x in range(bx, min(bx + block, w)):
+                    c = row[x]
+                    if c:
+                        cr, cg, cb = _rgb(c)
+                        r, g, b, n = r + cr, g + cg, b + cb, n + 1
+            if not n:
+                continue
+            color = f"#{r // n:02x}{g // n:02x}{b // n:02x}"
+            for y in range(by, min(by + block, h)):
+                out[y][bx:bx + block] = [color] * len(out[y][bx:bx + block])
+    return out
+
+
+def censor_bar(px):
+    """Mozaiğin üstüne, belden geçen siyah bant ve içinde kalın piksel "SANSÜR" yazısı."""
+    h, w = len(px), len(px[0])
+    top = max(0, min(h - BAR_H, round(h * 0.56 - BAR_H / 2)))
+    for y in range(top, top + BAR_H):
+        px[y] = [BAR_COLOR] * w
+    x = (w - text_width(CENSOR_TEXT)) // 2
+    y0 = top + BAR_PAD
+    for ch in CENSOR_TEXT:
+        for j, row in enumerate(GLYPHS[ch]):
+            for i, bit in enumerate(row):
+                if bit == "X":
+                    for k in (0, 1):                   # kalın yazı
+                        if 0 <= x + i + k < w:
+                            px[y0 + j][x + i + k] = TEXT_COLOR
+        if ch == "Ü":                                  # noktalar iki sapın üstünde
+            for i in (0, 4):
+                for k in (0, 1):
+                    if 0 <= x + i + k < w:
+                        px[y0 - 2][x + i + k] = TEXT_COLOR
+        x += 7
+    return px
+
+
+class CensorBox:
+    """Coşkun yakalayınca iki karakterin üstüne gelen sansür: altta olanların mozaiklenmiş
+    hâli ve belden geçen siyah "SANSÜR" bandı. Kareleri dışarıdan show() ile sürülür."""
+
+    def __init__(self, root, unit):
+        self.u = max(1, unit)
+        self.x0 = self.y0 = 0
+        self.lw = self.lh = CENSOR_BLOCK
+        self.img = None
+        self.win = tk.Toplevel(root)
+        self.win.withdraw()
+        self.win.overrideredirect(True)
+        self.win.attributes("-topmost", True)
+        self.win.attributes("-transparentcolor", KEY)
+        self.win.config(bg=KEY)
+        self.label = tk.Label(self.win, bg=KEY, bd=0, highlightthickness=0)
+        self.label.pack()
+        self.win.update_idletasks()
+        make_tool_window(self.win)
+
+    def cover(self, spots):
+        """spots: karakter karelerinin ekrandaki sol üst köşeleri. Sansür hepsini örter; yazı
+        sığmazsa iki yana genişler."""
+        u, block = self.u, CENSOR_BLOCK
+        x0 = min(x + COVER_X0 * u for x, _ in spots)
+        x1 = max(x + COVER_X1 * u for x, _ in spots)
+        y0 = min(y + COVER_Y0 * u for _, y in spots)
+        y1 = max(y + COVER_Y1 * u for _, y in spots)
+        lw = -(-round((x1 - x0) / u) // block) * block
+        need = -(-(text_width(CENSOR_TEXT) + 8) // block) * block
+        if lw < need:
+            x0 -= (need - lw) // 2 * u
+            lw = need
+        self.lw, self.lh = lw, -(-round((y1 - y0) / u) // block) * block
+        self.x0, self.y0 = int(x0), int(y1 - self.lh * u)       # alt kenar yere otursun
+        self.win.geometry(f"{lw * u}x{self.lh * u}+{self.x0}+{self.y0}")
+
+    def frame(self, layers):
+        """layers: (x, y, grid) — karakterlerin yeri ve o anki renk matrisi."""
+        px = [[None] * self.lw for _ in range(self.lh)]
+        for x, y, grid in layers:
+            if grid is None:
+                continue
+            ox, oy = round((x - self.x0) / self.u), round((y - self.y0) / self.u)
+            for j, row in enumerate(grid.px):
+                ty = oy + j
+                if not 0 <= ty < self.lh:
+                    continue
+                line = px[ty]
+                for i, c in enumerate(row):
+                    if c and 0 <= ox + i < self.lw:
+                        line[ox + i] = c
+        return censor_bar(mosaic(px))
+
+    def show(self, layers):
+        rows = self.frame(layers)
+        base = tk.PhotoImage(width=self.lw, height=self.lh)
+        base.put(" ".join("{" + " ".join(c or KEY for c in row) + "}" for row in rows))
+        self.img = base.zoom(self.u, self.u)
+        self.label.config(image=self.img)
+        if self.win.state() == "withdrawn":
+            self.win.deiconify()
+        force_topmost(self.win)
+
+    def destroy(self):
+        try:
+            self.win.destroy()
+        except tk.TclError:
+            pass
 
 
 # ------------------------------------------------------------ yılbaşı ağacı
